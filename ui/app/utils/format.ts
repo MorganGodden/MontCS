@@ -4,6 +4,10 @@ export const minutes = (s: number) => s < 90 ? 'about a minute' : `about ${Math.
 export const mapName = (map: string) => { const m = map.replace(/^[a-z]+_/, ''); return m[0]!.toUpperCase() + m.slice(1) }
 export const kills = (c: any) => c.kills === 1 ? (c.tags.includes('wallbang') ? 'Wallbang' : 'Smoke') : `${c.kills} kills`
 export const shortDate = (d: string | Date) => new Date(d).toLocaleDateString([], { day: 'numeric', month: 'short' })
-export const fileUrl = (name: string) => `/files/out/${encodeURIComponent(name)}`
+let engine = { url: '', token: '' }
+/** Where the engine the shell started answers, and the token it wants on every request. */
+export const setEngine = (found: typeof engine) => { engine = found }
+export const engineUrl = (path: string) => `${engine.url}${path}${path.includes('?') ? '&' : '?'}t=${engine.token}`
+export const fileUrl = (name: string) => engineUrl(`/files/out/${encodeURIComponent(name)}`)
 /** A song name without the "[Official Video]" and "(Official Audio)" bits uploads carry. */
 export const songTitle = (name: string) => name.replace(/\s*[[(][^\])]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|4k)\b[^\])]*[\])]/gi, '').trim() || name

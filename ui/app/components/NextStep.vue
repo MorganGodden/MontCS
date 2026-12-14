@@ -1,12 +1,15 @@
 <script setup lang="ts">
-const { state, draft, problem, copying, changed, clip, start, exportVideo, undo } = useMontage()
+import { relaunch } from '@tauri-apps/plugin-process'
+
+const { state, draft, problem, stopped, copying, changed, clip, start, exportVideo, undo } = useMontage()
 
 /** The one thing to do next, worked out from what the app reports. */
 const next = computed(() => {
   const s = state.value, d = draft.value
   const job = s?.jobs.find((j: any) => j.state === 'running'), waiting = s?.jobs.filter((j: any) => j.state === 'waiting').length
   let title, detail = '', part: number | null = null, short = false, busy = false, go: [string, () => void, string?] | null = null
-  if (!s) [title, detail] = ['The app is not running', 'Start it in a terminal with: python app.py']
+  if (stopped.value) [title, detail, go] = ['MontCS stopped working', stopped.value, ['Restart', relaunch, 'i-lucide-rotate-ccw']]
+  else if (!s) [title, detail, busy] = ['Starting MontCS', '', true]
   else if (job) {
     title = job.label
     detail = job.text || 'Working'
@@ -17,7 +20,7 @@ const next = computed(() => {
     if (waiting) detail += ` ${plural(waiting, 'more job')} after this.`
   } else if (!s.songs.length) {
     title = 'Add a song to start'
-    detail = 'Search for one or paste a link below. Your clips are cut to its beat, and everything after this is automatic.'
+    detail = `${s.links ? 'Search for one or paste a link below' : 'Add an audio file below'}. Your clips are cut to its beat, and everything after this is automatic.`
   } else if (!s.matches.length) {
     title = 'Get your matches'
     detail = 'This downloads your recent matchmaking games from Steam, picks your best clips and records them. CS2 opens by itself, so close it first.'

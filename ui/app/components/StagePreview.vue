@@ -10,6 +10,7 @@ const total = computed(() => has.value ? span.value[1] - span.value[0] : 0)
 
 onMounted(() => {
   const p: Preview = new Preview(canvas.value, {
+    url: engineUrl,
     onTime(t: number) {
       time.value = t
       if (p.start !== span.value[0] || p.end !== span.value[1]) span.value = [p.start, p.end]

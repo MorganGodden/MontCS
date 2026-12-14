@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MontCS",
+  "version": "0.1.0",
+  "identifier": "app.montcs.desktop",
+  "build": {
+    "frontendDist": "../ui/.output/public",
+    "devUrl": "http://localhost:3000",
+    "beforeDevCommand": {
+      "script": "npm run dev",
+      "cwd": "../ui"
+    },
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../ui"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "MontCS",
+        "width": 1360,
+        "height": 900,
+        "minWidth": 720,
+        "minHeight": 560,
+        "backgroundColor": "#0c0c0e",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*; media-src 'self' http://127.0.0.1:* blob:; img-src 'self' http://127.0.0.1:* blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "devCsp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "appimage",
+      "deb"
+    ],
+    "category": "Video",
+    "shortDescription": "CS2 montages cut to the beat",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "appimage": {
+        "files": {
+          "usr/share/montcs/engine": "engine"
+        }
+      },
+      "deb": {
+        "files": {
+          "/usr/share/montcs/engine": "engine"
+        }
+      }
+    }
+  }
+}

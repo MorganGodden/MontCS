@@ -180,8 +180,9 @@ void main() {
 }`
 
 export class Preview {
-  constructor(canvas, {onTime, onState}) {
-    Object.assign(this, {canvas, onTime, onState, line: null, vertical: true, volume: 0.8, time: 0, playing: false,
+  /** url turns a path on the engine (/files/...) into an address the page can fetch. */
+  constructor(canvas, {onTime, onState, url = path => path}) {
+    Object.assign(this, {canvas, onTime, onState, url, line: null, vertical: true, volume: 0.8, time: 0, playing: false,
       videos: new Map(), files: new Map(), songUrl: '', playId: 0})
     const gl = this.gl = canvas.getContext('webgl', {preserveDrawingBuffer: true})
     this.works = Boolean(gl)
@@ -235,7 +236,7 @@ export class Preview {
     if (!this.files.has(url)) {
       const entry = {value: null}
       entry.promise = (async () => {
-        const answer = await fetch(url)
+        const answer = await fetch(this.url(url))
         if (!answer.ok) throw new Error('A preview file is missing. Reload the page.')
         entry.value = url.endsWith('.mp4') ? URL.createObjectURL(await answer.blob())
           : url.endsWith('.png') ? await createImageBitmap(await answer.blob(), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})

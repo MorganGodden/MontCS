@@ -1,9 +1,12 @@
-// Everything the page knows: what app.py reports, the planned video, and what the person decided.
+// Everything the page knows: what the engine (app.py) reports, the planned video, and what the person decided.
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import type { Preview } from '~/utils/preview'
 
 const state = shallowRef<any>(null)
 const draft = shallowRef<any>(null)
 const problem = ref('')
+const stopped = ref('')  // why the engine is gone, once it is
 const selected = ref<string | null>(null)
 const openStep = ref<string | undefined>()
 const songInfo = shallowRef<any>(null)
@@ -31,10 +34,15 @@ const changed = computed(() => Boolean(choice.song || choice.drop != null || cho
 async function api(path: string, options: any = {}) {
   if (options.json) options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.json) }
   let r
-  try { r = await fetch(path, options) } catch { throw new Error('The app is not running. Start it with: python app.py') }
+  try { r = await fetch(engineUrl(path), options) } catch { throw new Error('MontCS cannot reach its engine.') }
   const body = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(body.error || `The app answered with error ${r.status}`)
   return body
+}
+/** Waits for the engine the shell starts, and notices when it stops. */
+async function connect() {
+  await listen('engine-exit', () => { stopped.value = 'Its engine stopped. Your videos and clips are safe.'; state.value = null })
+  try { setEngine(await invoke('engine')) } catch (e: any) { stopped.value = String(e) }
 }
 async function act(fn: () => unknown) {
   try { await fn() } catch (e: any) { toast?.add({ title: e.message, color: 'error', duration: 12000 }) }
@@ -79,7 +87,7 @@ async function plan() {
     // The preview finds a shot's small copies by its id: give it the ones to play (video), gun cam or first person.
     const ready = new Set(state.value.clips.filter((c: any) => c.ready).map((c: any) => c.id))
     const shots = next.shots.map((s: any) => ({ ...s, id: s.video ?? s.id }))
-    preview.value?.set({ ...next, shots }, '/files/music/' + file, new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)), choice.formats[0] !== 'landscape')
+    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)), choice.formats[0] !== 'landscape')
   } else if (preview.value?.playing) preview.value.pause()
   if (!next?.shots.some((s: any) => s.id === selected.value)) selected.value = null
 }
@@ -127,7 +135,7 @@ function upload(kind: string, file: File) {
 }
 async function take(files: File[]) { for (const f of files) await upload(/\.dem$/i.test(f.name) ? 'demos' : 'music', f) }
 
-/** Asks for a smaller copy if needed, and downloads it once app.py has made it. */
+/** Asks for a smaller copy if needed, and offers to save it once the engine has made it. */
 const download = (file: string, size: number | null) => act(async () => {
   wanted.add(file)
   if (size && !state.value.videos.some((v: any) => file in v.files)) await api('/shrink', { json: { file: file.replace(`-${size}MB.mp4`, '.mp4'), size } })
@@ -138,8 +146,7 @@ function finishDownloads() {
     const job = state.value.jobs.findLast((j: any) => j.file === file)
     if (state.value.videos.some((v: any) => file in v.files)) {
       wanted.delete(file)
-      const link = Object.assign(document.createElement('a'), { href: fileUrl(file) + '?download', download: file })
-      document.body.append(link); link.click(); link.remove()
+      act(() => invoke('save_video', { name: file }))  // the shell's Save dialog, then it copies the file
     } else if (job?.state === 'failed') wanted.delete(file)
   }
 }
@@ -147,7 +154,7 @@ function finishDownloads() {
 export function useMontage() {
   toast ??= useToast()
   return {
-    state, draft, problem, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
+    state, draft, problem, stopped, connect, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
     move, leaveOut, addSpare, setCut, setCam, moveDrop, take, download,
   }

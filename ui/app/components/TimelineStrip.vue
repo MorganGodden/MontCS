@@ -214,7 +214,7 @@ function keyWave(e: KeyboardEvent) {
               drag?.on && drag.from !== x.i && 'opacity-60',
             ]"
             :style="{
-              flex: `${x.length} 1 0`, backgroundImage: x.c.ready ? `url('/files/preview/${x.s.video ?? x.c.id}.jpg')` : undefined,
+              flex: `${x.length} 1 0`, backgroundImage: x.c.ready ? `url('${engineUrl(`/files/preview/${x.s.video ?? x.c.id}.jpg`)}')` : undefined,
               transform: drag?.on && drag.from === x.i ? `translate(${drag.dx}px, -6px) scale(1.04)` : undefined,
             }"
             @click="clickClip(x.i)" @keydown="onKey($event, x.i)"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { state, draft, songInfo, choice, openStep, refresh, take } = useMontage()
+const { state, draft, songInfo, choice, openStep, connect, refresh, take } = useMontage()
 const over = ref(false)  // files are being dragged over the page
 
 const look = computed(() => {
@@ -29,8 +29,9 @@ function dragLeave(e: DragEvent) { if (!e.relatedTarget) over.value = false }
 function dropFiles(e: DragEvent) { if (hasFiles(e)) { e.preventDefault(); over.value = false; take([...e.dataTransfer!.files]) } }
 
 let timer: ReturnType<typeof setInterval>
-onMounted(() => {
+onMounted(async () => {
   for (const [name, fn] of [['dragover', dragOver], ['dragleave', dragLeave], ['drop', dropFiles]] as const) addEventListener(name, fn as any)
+  await connect()
   refresh(); timer = setInterval(refresh, 1000)
   ;(window as any).montage = useMontage()  // for the browser console
 })
