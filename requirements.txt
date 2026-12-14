@@ -1,0 +1,10 @@
+# CPU build of torch: the default one pulls in gigabytes of CUDA libraries
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+torchaudio==2.11.1+cpu
+torchvision==0.29.2+cpu
+opencv-python-headless
+segment-anything
+beat-this
+flask
+yt-dlp[default]

@@ -1,0 +1,16 @@
+{
+  "name": "cs2-montage-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt generate",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "@iconify-json/lucide": "^1.2.165",
+    "@nuxt/ui": "^4.13.2",
+    "nuxt": "^4.7.1",
+    "tailwindcss": "^4"
+  }
+}

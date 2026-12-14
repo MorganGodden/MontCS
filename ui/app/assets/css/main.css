@@ -1,0 +1,36 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+/* @nuxt/fonts downloads these at build time and bundles them, so the page stays offline */
+@theme static {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --color-signal-50: #fff4ec;
+  --color-signal-100: #ffe5d2;
+  --color-signal-200: #ffc7a3;
+  --color-signal-300: #ffa06a;
+  --color-signal-400: #ff7f3d;
+  --color-signal-500: #ff6a1a;
+  --color-signal-600: #f04f06;
+  --color-signal-700: #c73a07;
+  --color-signal-800: #9e300e;
+  --color-signal-900: #7f2a0f;
+  --color-signal-950: #451205;
+}
+
+/* graphite, not slate: the footage is the only colourful thing on screen */
+.dark {
+  --ui-bg: #0c0c0e;
+  --ui-bg-muted: #131316;
+  --ui-bg-elevated: #16161a;
+  --ui-bg-accented: #232329;
+  --ui-border: #222227;
+  --ui-border-muted: #1a1a1e;
+  --ui-border-accented: #34343b;
+  --ui-text-muted: #a1a1aa;
+  --ui-text-dimmed: #85858f;
+  --ui-radius: 0.375rem;
+}
+
+body { -webkit-font-smoothing: antialiased; }
+::selection { background: var(--color-signal-500); color: #000; }

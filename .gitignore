@@ -1,0 +1,10 @@
+data/
+vendor/
+.venv/
+__pycache__/
+node_modules/
+.nuxt/
+.output/
+ui/dist
+spikes/
+*.log
