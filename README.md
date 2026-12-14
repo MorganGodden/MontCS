@@ -1,4 +1,4 @@
-# CS2 montage
+# MontCS
 
 Turns your CS2 matches into vertical videos of at least a minute, cut to the beat of a song, for TikTok and similar.
 
@@ -7,7 +7,7 @@ Turns your CS2 matches into vertical videos of at least a minute, cut to the bea
 Needs Steam with CS2 installed, `ffmpeg`, Node 20+, Python 3.12+ and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
 
 ```sh
-git clone https://github.com/MorganGodden/cs2-montage && cd cs2-montage
+git clone https://github.com/MorganGodden/MontCS && cd MontCS
 ./setup.sh                  # Python packages, CS Demo Manager (in vendor/csdm), the page; run again any time
 .venv/bin/python app.py     # then open http://127.0.0.1:5730
 ```
