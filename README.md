@@ -1,0 +1,89 @@
+# MontCS
+
+Turns your CS2 matches into vertical videos of at least a minute, cut to the beat of a song, for TikTok and similar.
+
+## Set up (Linux, native CS2)
+
+Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
+
+```sh
+git clone https://github.com/MorganGodden/MontCS && cd MontCS
+./setup.sh                  # Python packages, CS Demo Manager and ffmpeg (in vendor/), the page; run again any time
+npm --prefix ui exec -- tauri dev   # the MontCS window; the page reloads on every change
+```
+
+Your Steam account is read from the local Steam install; nothing needs configuring. Everything the app makes (demos, clips, songs, videos) goes in `data/`; installed copies use `~/.local/share/app.montcs.desktop/library` instead.
+
+The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Closing the window closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops.
+
+### License and server
+
+Videos are planned on the MontCS server (a private repo): the app sends what the planner needs to know about your usable clips (no files) and the beats of your songs, and renders the plan it gets back. `remote.py` is the only part that talks to it. It needs a license key, entered once per PC, and an internet connection to plan. Recording, previews and exports of planned videos are done here.
+
+For development, run a server from its repo (see its README), make yourself a key there with `python -m montcs_server.admin free "me"`, and start the window with `MONTCS_SERVER=http://127.0.0.1:8000 npm --prefix ui exec -- tauri dev`.
+
+### Releases
+
+`./scripts/release.sh` builds the installers (AppImage, deb) as they are released. It freezes the engine with PyInstaller from the hash-locked `requirements.lock` (made by `scripts/lock.py` from `requirements-build.txt`) into `src-tauri/engine/`, then runs `tauri build` with the server's address built in. It needs `MONTCS_SERVER`. Pushing a `v*` tag runs it on GitHub Actions (`.github/workflows/release.yml`), with these repository settings:
+
+- Variables: `MONTCS_SERVER` (e.g. `https://api.example.com`), and `UPDATER_PUBKEY` for auto-updates.
+- Secrets: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+Make the updater key once, yourself, and keep the private half only in those secrets and a password manager: anyone with it can push updates to every copy. Without it, updates for copies already out can never be signed again.
+
+```sh
+npm --prefix ui exec -- tauri signer generate -w ~/montcs-updater.key   # asks for a password; prints the public key
+```
+
+To publish a release, put the AppImage and its `.sig` in the server's `releases/` folder and update its `latest.json` (see the server's README). Copies with the updater offer it on their next start.
+
+## Run
+
+1. Add a song, once. It is reused until you add others.
+2. Press the red button. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
+3. Play the preview, change what you like, export.
+
+## What gets used
+
+- Only moments with 2 or more kills within 6 seconds of each other, plus single wallbang and smoke kills (`find_clips` in `csdm.py`).
+- A video needs at least 61 seconds of these and stops at the first point past that, so spare clips are kept for the next one. Nothing is stretched or repeated to get there (`MIN_SECONDS` in `edit.py`).
+- Clips are used up once you tick their video as published, or free again when you untick or delete it. Clips in unpublished videos can be reused, but only when fresh ones are not enough for a minute. Each video's clips are listed in the `.json` file next to it in `data/out`.
+
+## Transitions made from your clips
+
+After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start right on the kill. Switch any of them off under Look. To change one transition, click its marker between two clips in the timeline, or select the clip after it. "Reset transitions" or "Undo my changes" go back to the automatic choice.
+
+- A video uses each one at most twice (once in Cinematic), with ordinary transitions in between. Cutting on the kill makes clips shorter, so there are fewer of these when your clips only just fill a minute.
+- Looking takes about 15 seconds per clip, once. The first time, it downloads two models (560 MB) to `data/models`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
+- The gun cutout fits this machine's viewmodel settings (`GUN_AREA` in `moves.py`). Maps with two floors have no map flight.
+
+## Gun cam
+
+Clips can also be filmed by a free camera that follows you: beside the rifle, facing you, or circling you. In the timeline, select a clip and pick under Camera:
+
+- Gun cam: the whole clip from the free camera.
+- Gun cam from the kill: first person, then the free camera from just before the last kill.
+- Replay after: the clip in first person, then its last kill again from the free camera, after a white flash. Replays do not count towards the minute.
+
+The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay); switch "Gun cam on the drop" off under Look. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the clip plays in first person.
+
+- How it works: the camera's place for every tick comes from the demo (`guncam.py`). Just before CS2 starts, the script CS Demo Manager starts it through (`data/headless.sh`) adds one camera move per tick to the demo's `.dem.json`. CS2 moves the camera only on ticks, so these are recorded at 128 fps, two frames per tick, and rewritten once to keep the frame of each tick that matches the camera (`guncam.steady`).
+- The camera does not know the map, so it can go through walls. Pick another angle then. The demo does not say where the rifle is, only where you are and look, so the rifle camera follows your view: running and recoil move the rifle in the picture, and sometimes out of it.
+- Needs Steam's Linux runtime (SteamLinuxRuntime_sniper). If filming fails, the clip stays in first person.
+
+## Good to know
+
+- Close CS2 before you start. Steam has to be running. With `gamescope` installed, CS2 records without a window, so you can keep using the PC; without it, leave CS2's window alone while it records. If you are Online in Steam, you appear offline while it records, so friends do not see you playing. Steam still counts it as CS2 playtime: CS2 cannot play demos without signing in to Steam.
+- Recording takes about 5 seconds per second of footage plus 25 seconds per match, and about 1 GB of temporary space per second on the drive CS2 is on. Recordings are kept in `data/clips`.
+- The preview plays small copies with the same timing as the final video. It leaves out motion blur and sharpening, is slightly brighter, and in landscape it hides part of long kill notices. The exported video has none of these differences.
+- The killfeed on vertical videos shows your own kills. It is found by the red outline CS2 draws around them, at the place your HUD settings put it (`FEED_RIGHT` and the lines around it in `edit.py`).
+- CS Demo Manager 3.21.1 overwrites your CS2 video and audio settings. This app backs them up to `data/cfg-backup` and puts them back afterwards. If it was killed while recording, start it again before you play.
+- CS2 updates can break old demos, or CS Demo Manager itself. For the latter, put a newer release in `vendor/csdm`.
+- Matches you removed are not downloaded again. To bring one back, add its demo file. For FACEIT and other sites, download the demo there and add it.
+- The first song you add downloads an 80 MB beat detection model to `data/models`. Each model download is checked against its hash (`MODELS` in `csdm.py`).
+- Song search and links need `node` or `deno`. Without one, add songs as files.
+- ffmpeg is an LGPL build (`vendor/ffmpeg`, pinned in `setup.sh`), so nothing may use a GPL-only part of it: no `eq`, `perspective` or `libx264`. `test_edit.py` checks this. The flash, zoom and shake are drawn in Python (`edit.motion`), the colour grade is `lutyuv` (`edit.grade`).
+
+## Code
+
+`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the engine, `ui/` the page (Nuxt), `src-tauri/` the window. Tests: `.venv/bin/python test_edit.py`. Licences of everything shipped: `.venv/bin/python scripts/notices.py` writes `THIRD_PARTY_NOTICES.txt`.

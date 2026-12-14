@@ -1,0 +1,414 @@
+"""Everything that touches CS Demo Manager or the CS2 install."""
+import csv
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from collections import defaultdict
+from pathlib import Path
+
+FROZEN = getattr(sys, "frozen", False)  # the PyInstaller build the app ships
+ROOT = Path(sys.executable).parent if FROZEN else Path(__file__).parent  # where vendor/ is
+DATA = Path(os.environ.get("MONTCS_DATA") or ROOT / "data")  # the shell passes the user's app data folder
+ENGINE = [sys.executable] if FROZEN else [sys.executable, str(ROOT / "app.py")]  # app.py, to run its subcommands
+CSDM = ROOT / "vendor/csdm/csdm"
+ANALYSER = ROOT / "vendor/csdm/resources/static/csda"  # what CS Demo Manager reads demos with
+# The LGPL build setup.sh downloads, so the app never depends on GPL-only parts; PATH's only when it is missing.
+FFMPEG, FFPROBE = (str(f) if (f := ROOT / "vendor/ffmpeg/bin" / name).exists() else name for name in ("ffmpeg", "ffprobe"))
+STEAM = Path.home() / ".local/share/Steam"
+BACKUP = DATA / "cfg-backup"
+CSDM_SETTINGS = Path.home() / ".config/csdm/settings.json"
+HIDDEN = DATA / "steam-invisible"  # there while we keep the player invisible to friends during a recording
+HEADLESS = DATA / "headless.sh"  # what csdm starts CS2 through: adds the camera moves, runs it off screen in gamescope
+CAMERAS = DATA / "cam-actions.json"  # camera moves for the next recording, until the launcher adds them
+TICK = 64
+FPS = 120
+SILENT = "CS2-montage-silent"
+GB_PER_SECOND = 1.0  # measured: 0.95 GB of raw frames per recorded second at 1080p120
+LATE = 4  # measured: recordings show and play everything this many ticks earlier than the demo says
+SPLIT_GAP, LEAD, TAIL = 6 * TICK, 3 * TICK, 2 * TICK
+# Model weights by file name: where they come from and their sha256. Licences: beat_this MIT, SAM Apache-2.0,
+# torchvision's Mask R-CNN none stated (trained on COCO).
+# shortcut: upstream URLs, which can move or vanish; point them at our own storage once there is one.
+MODELS = {
+    "beat_this-final0.ckpt": ("https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",
+                              "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"),
+    "maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth": (
+        "https://download.pytorch.org/models/maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth",
+        "73cbd0190fcbe3ba339921fbce2c3a0b6bb9126c9a133c85e43a2a8e060a109e"),
+    "sam_vit_b_01ec64.pth": ("https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth",
+                             "ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912"),
+}
+
+
+class Blocked(RuntimeError):
+    """Recording cannot start right now; the demo itself is fine."""
+
+
+def model(name):
+    """The path of a model's weights, downloaded to DATA/models the first time and checked against their hash."""
+    path = DATA / "models" / name
+    if not path.exists():
+        url, digest = MODELS[name]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        found = hashlib.sha256()
+        with urllib.request.urlopen(url, timeout=60) as answer, \
+                tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as part:
+            while chunk := answer.read(1 << 20):
+                found.update(chunk)
+                part.write(chunk)
+        if found.hexdigest() != digest:
+            Path(part.name).unlink()
+            raise RuntimeError(f"The download of {name} was damaged. Try again.")
+        Path(part.name).replace(path)
+    return path
+
+
+# --- Steam / CS2 ---------------------------------------------------------
+
+def steam_id():
+    """SteamID64 of the most recent login on this machine."""
+    text = (STEAM / "config/loginusers.vdf").read_text()
+    users = re.findall(r'"(7656119\d{10})"\s*\{(.*?)\}', text, re.S)
+    return max(users, key=lambda u: int((re.search(r'"timestamp"\s+"(\d+)"', u[1], re.I) or [0, 0])[1]))[0]
+
+
+def cfg_dir():
+    return STEAM / f"userdata/{int(steam_id()) - 76561197960265728}/730/local/cfg"
+
+
+def game_dir():
+    text = (STEAM / "steamapps/libraryfolders.vdf").read_text()
+    for lib in re.findall(r'"path"\s+"([^"]+)"', text):
+        path = Path(lib) / "steamapps/common/Counter-Strike Global Offensive/game/csgo"
+        if path.is_dir():
+            return path
+    raise RuntimeError("CS2 was not found in any Steam library")
+
+
+def cs2_running():
+    return subprocess.run(["pgrep", "-x", "cs2"], stdout=subprocess.DEVNULL).returncode == 0
+
+
+def restore_settings():
+    """Undo what a recording leaves behind. Safe to call at any time; does nothing without a backup."""
+    if cs2_running():
+        return False
+    if BACKUP.is_dir():
+        shutil.copytree(BACKUP, cfg_dir(), dirs_exist_ok=True)
+        shutil.rmtree(BACKUP)
+    # A leftover plugin line would keep the player off VAC-secured servers.
+    info = game_dir() / "gameinfo.gi"
+    text = info.read_bytes()
+    clean = re.sub(rb"[ \t]*Game[ \t]+csgo/csdm[ \t]*\r?\n", b"", text)
+    if clean != text:
+        info.write_bytes(clean)
+    _use_headless(False)
+    if HIDDEN.exists():
+        _steam_status("online")
+        HIDDEN.unlink()
+    modules = subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True).stdout
+    for line in modules.splitlines():
+        if "sink_name=cs2montage" in line:
+            subprocess.run(["pactl", "unload-module", line.split()[0]])
+    return True
+
+
+def _steam_status(status):
+    subprocess.run(["steam", f"steam://friends/status/{status}"], capture_output=True, timeout=60)
+
+
+def hide_from_friends():
+    """Appear offline while CS2 records, so friends do not see a game. Only from Online: other choices are the user's."""
+    prefs = (STEAM / f"userdata/{int(steam_id()) - 76561197960265728}/config/localconfig.vdf").read_text()
+    # shortcut: Steam saves the status a little after it changes, so a change made seconds ago can be missed.
+    if re.search(r'ePersonaState\\?":1\b', prefs):
+        HIDDEN.touch()
+        _steam_status("invisible")
+
+
+def _use_headless(on):
+    """Point csdm at HEADLESS, or back at Steam's own runtime script if it points there now."""
+    if not CSDM_SETTINGS.exists():
+        return
+    settings = json.loads(CSDM_SETTINGS.read_text())
+    playback = settings["playback"]
+    if not on and playback.get("cs2SteamRuntimeScriptPath") != str(HEADLESS):
+        return  # leave a path the user set in CS Demo Manager alone
+    playback.update(customCs2SteamRuntimeScriptLocationEnabled=on, cs2SteamRuntimeScriptPath=str(HEADLESS) if on else "")
+    tmp = CSDM_SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(settings, indent=2))
+    tmp.replace(CSDM_SETTINGS)
+
+
+def write_launcher(size=(1920, 1080)):
+    """Start the next recording through HEADLESS: it adds the camera moves, and runs CS2 in a headless gamescope when
+    there is one, so the PC stays usable. False when Steam's runtime is not found, then csdm starts CS2 itself."""
+    runtime = next((p for p in (game_dir().parents[2] / "SteamLinuxRuntime_sniper/_v2-entry-point",
+                                STEAM / "steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point") if p.exists()), None)
+    if not runtime:
+        return False
+    # -r: a high refresh so presenting never slows down rendering; nice: the user's own programs come first.
+    w, h = size
+    game = (f'exec nice -n 10 gamescope --backend headless -w {w} -h {h} -W {w} -H {h} -r 240 -- "{runtime}" "$@"'
+            if shutil.which("gamescope") else f'exec "{runtime}" "$@"')
+    # csdm has written its actions file by now. Without them the clip records first person, so never stop here.
+    HEADLESS.write_text(f'#!/bin/sh\n{shlex.join(ENGINE)} inject '
+                        f'>>"{DATA / "inject.log"}" 2>&1\n{game}\n')
+    HEADLESS.chmod(0o755)
+    _use_headless(True)
+    return True
+
+
+def backup_settings():
+    tmp = BACKUP.with_suffix(".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(cfg_dir(), tmp)
+    tmp.rename(BACKUP)  # atomic, so a half-written backup is never restored
+
+
+# --- Demos ---------------------------------------------------------------
+
+def run_csdm(*args):
+    p = subprocess.run([CSDM, *args], capture_output=True, text=True)
+    if p.returncode:
+        lines = [l for l in (p.stderr + p.stdout).splitlines() if l.strip()]
+        raise RuntimeError("CS Demo Manager: " + " / ".join(lines[-4:]))
+
+
+def analyse(demo):
+    (Path.home() / ".config/csdm").mkdir(parents=True, exist_ok=True)  # csdm expects it to exist
+    with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+        run_csdm("json", str(demo), "--output-folder", tmp)
+        # The export is named after the first path csdm ever saw this demo at, not after this one.
+        found = next(Path(tmp).glob("*.json"), None)
+        if not found:
+            raise RuntimeError("CS Demo Manager could not analyse this demo")
+        found.replace(DATA / f"analysis/{demo.stem}.json")
+
+
+def download_latest(folder, known):
+    """Download the matchmaking demos Steam lists as recent, except the known file names.
+
+    Returns the new demos and how many could not be downloaded.
+    """
+    if cs2_running():
+        raise Blocked("CS2 is running. Close it first, downloading would force-close your game.")
+    (Path.home() / ".config/csdm").mkdir(parents=True, exist_ok=True)  # csdm expects it to exist
+    for name in known:
+        (folder / name).touch()  # csdm skips a match when its file is already there
+    p = subprocess.run([CSDM, "dl-valve", "--output", str(folder), "--json"], capture_output=True, text=True)
+    try:
+        failed = len(json.loads(p.stdout)["failed"])
+    except ValueError:  # no report: it never got as far as the match list
+        lines = [l for l in p.stderr.splitlines() if l.strip()]
+        raise RuntimeError("Steam did not return your matches. Check that Steam is open and signed in. "
+                           + " / ".join(lines[-2:])) from None
+    # the .info file is written last, so it marks a complete download
+    return sorted(d for d in folder.glob("*.dem") if Path(f"{d}.info").exists()), failed
+
+
+def seconds(clip, tick):
+    """Where in a clip's recording something happens."""
+    return (tick - clip["start"] - LATE) / TICK
+
+
+def positions(demo, clips):
+    """Where everyone is and looks during each of these clips of one demo: [{player: {tick: {...}}}]."""
+    numbers = ("x", "y", "z", "yaw", "pitch", "is alive", "is ducking", "is scoping")
+    result = [defaultdict(dict) for _ in clips]
+    with tempfile.TemporaryDirectory(dir=DATA) as tmp:  # about 300 MB
+        p = subprocess.run([ANALYSER, f"-demo-path={DATA / f'demos/{demo}.dem'}", f"-output={tmp}", "-format=csv", "-positions"],
+                           capture_output=True, text=True)
+        table = Path(tmp) / f"{demo}_positions.csv"
+        if p.returncode or not table.exists():
+            raise RuntimeError("The demo's positions could not be read. " + (p.stderr or p.stdout).strip()[-200:])
+        with table.open(newline="") as f:
+            for row in csv.DictReader(f):
+                for clip, states in zip(clips, result):
+                    if clip["start"] <= (tick := int(row["tick"])) <= clip["end"]:
+                        states[row["steamid"]][tick] = {k: float(row[k]) for k in numbers} | {"weapon": row["active weapon name"]}
+    return result
+
+
+def find_clips(match, me):
+    """A player's moments worth showing: kills close together, or a single wallbang or smoke kill."""
+    kills, deaths = defaultdict(list), {}
+    for k in sorted(match["kills"], key=lambda k: k["tick"]):
+        if k["victimSteamId"] == me:
+            deaths[k["roundNumber"]] = k["tick"]
+        if k["killerSteamId"] == me and k["killerSide"] != k["victimSide"] and not k["isKillerControllingBot"]:
+            kills[k["roundNumber"]].append(k)
+    clutches = {c["roundNumber"]: c["opponentCount"] for c in match["clutches"]
+                if c["clutcherSteamId"] == me and c["won"]}
+
+    clips = []
+    for rnd, ks in kills.items():
+        groups = [[ks[0]]]
+        for k in ks[1:]:
+            if k["tick"] - groups[-1][-1]["tick"] > SPLIT_GAP:
+                groups.append([])
+            groups[-1].append(k)
+        for g in groups:
+            count = lambda field: sum(bool(k[field]) for k in g)
+            specials = {"wallbang": (count("penetratedObjects"), 3), "smoke": (count("isThroughSmoke"), 3),
+                        "headshot": (count("isHeadshot"), 1), "no-scope": (count("isNoScope"), 4),
+                        "airborne": (count("isKillerAirborne"), 3), "blind": (count("isKillerBlinded"), 3)}
+            if len(g) == 1 and not specials["wallbang"][0] and not specials["smoke"][0]:
+                continue
+            first, last = g[0]["tick"], g[-1]["tick"]
+            end = last + TAIL
+            if last <= deaths.get(rnd, 0) < end:  # don't show the player's own death
+                end = max(deaths[rnd], last + TICK * 3 // 4)
+            tags = [f"{n}x {name}" if n > 1 else name for name, (n, _) in specials.items() if n]
+            score = 5 * len(g) ** 1.5 + sum(n * points for n, points in specials.values())
+            if rnd in clutches and g is groups[-1]:
+                tags.insert(0, f"1v{clutches[rnd]} clutch")
+                score += 6 * clutches[rnd]
+            clips.append({"round": rnd, "start": max(1, first - LEAD), "end": end, "kills": [k["tick"] for k in g],
+                          "victims": [k["victimSteamId"] for k in g],
+                          "score": round(score, 1), "tags": tags,
+                          "weapons": list(dict.fromkeys(k["weaponName"] for k in g))})
+    return clips
+
+
+# --- Recording -----------------------------------------------------------
+
+def clip_path(demo, player, shot):
+    """Where a shot's recording is kept. shot["cam"] names a guncam.ANGLES camera, otherwise it is first person."""
+    cam = f"_{shot['cam']}" if shot.get("cam") else ""
+    return DATA / f"clips/{demo}_{player}_{shot['start']}_{shot['end']}{cam}.mp4"
+
+
+def batches(shots, budget_seconds):
+    """Split shots so each game launch fits its raw frames on disk."""
+    out, used = [], budget_seconds + 1
+    for s in sorted(shots, key=lambda s: s["start"]):
+        length = (s["end"] - s["start"]) / TICK
+        if used + length > budget_seconds:
+            out.append([])
+            used = 0
+        out[-1].append(s)
+        used += length
+    return out
+
+
+def record(demo, player, shots, progress=lambda text, **_: None):
+    """Record the shots that are not cached yet. CS2 opens, plays the demo and closes."""
+    todo = [s for s in shots if not clip_path(demo, player, s).exists()]
+    if not todo:
+        return
+    budget = min(80, shutil.disk_usage(game_dir()).free / 1e9 / GB_PER_SECOND - 10)
+    longest = max(s["end"] - s["start"] for s in todo) / TICK
+    if budget < longest:
+        raise Blocked(f"Not enough free space on the games drive: {longest + 10:.0f} GB needed to record")
+    cams = [s for s in todo if s.get("cam")]
+    tracks = {}
+    if cams:
+        import guncam
+        progress("Working out the camera moves", expect=15)
+        for s, states in zip(cams, positions(demo, cams)):
+            # stops a tick early: on the end tick csdm already moves on to the next sequence
+            tracks[id(s)] = guncam.actions(guncam.track(states.get(player, {}), s["start"], s["end"] - 1, s["cam"]), s["cam"])
+    # free cameras need another frame rate, so another game launch
+    groups = [(g, FPS, (1920, 1080)) for g in batches([s for s in todo if not s.get("cam")], budget)]
+    if cams:  # raw frames grow with the picture, so fewer seconds fit on the drive at once
+        size = guncam.SIZE
+        groups += [(g, guncam.FPS, size) for g in batches(cams, budget * 1920 * 1080 / size[0] / size[1])]
+    for group, fps, size in groups:
+        # measured in headless gamescope: about 25 s to start and close, then 5 s per recorded second
+        # a free camera's recording is rewritten once more afterwards (guncam.steady): about 1.5 s per second
+        progress(f"Recording {len(group)} {'clip' if len(group) == 1 else 'clips'} in CS2",
+                 expect=25 + sum((5 + 1.5 * bool(s.get("cam"))) * (s["end"] - s["start"]) for s in group) / TICK)
+        _record_batch(demo, player, group, tracks, fps, size)
+
+
+def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
+    """tracks: {id(shot): csdm actions} for the shots filmed by a free camera instead of the player's eyes."""
+    tracks = tracks or {}
+    if not restore_settings():  # also refuses here: csdm force-closes a running game
+        raise Blocked("CS2 is running. Close it first, recording would force-close your game.")
+    out = DATA / "clips/tmp"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    config = {
+        "demoPath": str(DATA / f"demos/{demo}.dem"), "outputFolderPath": str(out),
+        "recordingSystem": "CS", "recordingOutput": "video", "encoderSoftware": "FFmpeg",
+        "width": size[0], "height": size[1], "framerate": fps, "trueView": True,
+        "closeGameAfterRecording": True, "concatenateSequences": False,
+        "ffmpegSettings": {
+            "audioBitrate": 256, "constantRateFactor": 14, "customLocationEnabled": True,
+            "customExecutableLocation": shutil.which(FFMPEG), "videoContainer": "mp4",
+            "videoCodec": "h264_nvenc", "audioCodec": "aac", "inputParameters": "",
+            "outputParameters": "-preset p4 -tune hq -rc vbr -cq 17 -b:v 0 -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p "
+                                "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"},
+        # csdm strips # and // from this file, so no player names or original file names in here.
+        "sequences": [{
+            "number": n, "startTick": s["start"], "endTick": s["end"], "showOnlyDeathNotices": True,
+            "deathNoticesDuration": 5, "playersOptions": [], "cameras": [], "showXRay": False, "showAssists": True,
+            "playerVoicesEnabled": False, "recordAudio": True,
+            "playerCameras": [] if s.get("cam") else [{"tick": s["start"], "playerSteamId": player, "playerName": "player"}],
+        } for n, s in enumerate(shots, 1)]}
+    config_file = out / "config.json"
+    config_file.write_text(json.dumps(config))
+
+    # csdm forces the game volume to 100%. Play it into a silent output; the recording is not affected.
+    sink = subprocess.run(["pactl", "load-module", "module-null-sink", "sink_name=cs2montage",
+                           f"sink_properties=device.description={SILENT}"], capture_output=True, text=True)
+    backup_settings()
+    try:
+        CAMERAS.unlink(missing_ok=True)
+        if not write_launcher(size) and tracks:  # restore_settings undoes the launcher
+            raise Blocked("Free-camera shots need Steam's Linux runtime (SteamLinuxRuntime_sniper)")
+        if tracks:
+            planned = {n: tracks[id(s)] for n, s in enumerate(shots, 1) if id(s) in tracks}
+            CAMERAS.write_text(json.dumps({"actions_file": f"{config['demoPath']}.json", "sequences": planned}))
+        hide_from_friends()
+        convars = cfg_dir() / "cs2_machine_convars.vcfg"
+        if sink.returncode == 0 and convars.exists():  # the backup undoes this
+            convars.write_text(re.sub(r'("sound_device_override[^"]*"\s+)"[^"]*"', rf'\1"{SILENT}"', convars.read_text()))
+        run_csdm("video", "--config-file", str(config_file))
+        for n, s in enumerate(shots, 1):
+            # by number: a first-person and a camera recording of the same ticks only differ there
+            found = next(out.glob(f"*/sequence-{n}-tick-{s['start']}-to-{s['end']}.mp4"), None)
+            if found and s.get("cam"):
+                import guncam
+                guncam.steady(found, size=size)
+            if found:
+                found.replace(clip_path(demo, player, s))
+    finally:
+        CAMERAS.unlink(missing_ok=True)
+        restore_settings()
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def inject():
+    """Run by HEADLESS between csdm writing its actions file and CS2 starting: add the camera moves to it."""
+    if not CAMERAS.exists():
+        return
+    import guncam
+    todo = json.loads(CAMERAS.read_text())
+    CAMERAS.unlink()
+    path = Path(todo["actions_file"])
+    sequences = json.loads(path.read_text())
+    path.write_text(json.dumps(guncam.merge(sequences, todo["sequences"]), indent=2))
+    print(f"{path.name}: camera moves for sequences {', '.join(todo['sequences'])} of {len(sequences)}")
+
+
+
+def lock_data():
+    """Hold DATA/.lock for as long as this process runs; exit if another engine holds it, because a second one
+    would delete the first one's work in progress. Keep the returned file open."""
+    import fcntl  # shortcut: Linux only; Windows needs msvcrt.locking here
+    lock = open(DATA / ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("MontCS is already running")
+    return lock

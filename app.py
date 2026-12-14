@@ -1,0 +1,733 @@
+"""The engine behind the MontCS window: a local HTTP API the page talks to. The Tauri shell (src-tauri) starts it.
+
+It answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up:
+{"ready": true, "port": N, "token": T} on stdout. It stops when its stdin closes, that is when the shell is gone.
+Subcommands, for the frozen build where there is no python -m: inject (see csdm.inject), yt-dlp ARGS."""
+import hashlib
+import importlib.util
+import itertools
+import json
+import os
+import queue
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from datetime import datetime
+from functools import lru_cache
+from math import ceil
+from pathlib import Path
+
+import csdm
+
+if __name__ == "__main__" and sys.argv[1:2] == ["inject"]:  # before the slow imports: CS2 is waiting to start
+    csdm.inject()
+    sys.exit()
+if __name__ == "__main__" and sys.argv[1:2] == ["yt-dlp"]:
+    import yt_dlp
+    yt_dlp.main(sys.argv[2:])
+
+from flask import Flask, abort, jsonify, request, send_from_directory  # noqa: E402
+from werkzeug.serving import make_server  # noqa: E402
+
+import edit  # noqa: E402
+import flight  # noqa: E402
+import guncam  # noqa: E402
+import moves  # noqa: E402
+import remote  # noqa: E402
+
+PORT = None  # set at start-up
+TOKEN = secrets.token_urlsafe(32)
+# The shell's page, and in development the Nuxt dev server it shows instead. The token is the real guard.
+ORIGINS = {"tauri://localhost", "http://tauri.localhost", *([] if csdm.FROZEN else ["http://localhost:3000"])}
+DATA = csdm.DATA
+DEMOS, MUSIC, OUT, PREVIEW = DATA / "demos", DATA / "music", DATA / "out", DATA / "preview"
+SIZES = (10, 25, 50, 100)  # MB
+AUDIO_TYPES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac"}
+# Song search and links: yt-dlp needs a JavaScript runtime to read YouTube. Without both, only files can be added.
+# shortcut: kept for the Linux release only; needs a legal check and the payment provider's OK before a wider launch.
+JS = next((name for name in ("node", "deno") if shutil.which(name)), None)
+LINKS = bool(JS) and importlib.util.find_spec("yt_dlp") is not None
+YTDLP = [*csdm.ENGINE, "yt-dlp", "--js-runtimes", str(JS), "--no-playlist", "--no-progress", "--no-warnings"]
+
+app = Flask(__name__)
+work = queue.Queue()
+jobs = []  # the last 50, newest last: {"id", "kind", "label", "state": waiting|running|done|failed, "text", "fraction"}
+job_ids = itertools.count()
+unplayable = set()  # clips CS2 failed to record since the app started
+no_camera = set()  # (clip id, angle) CS2 failed to film from a free camera since the app started
+SWITCH_EARLY = 0.15  # seconds before the last kill a "switch" clip goes from first person to the free camera
+
+
+# --- Background work -----------------------------------------------------
+
+def submit(kind, label, task, **extra):
+    job = {"id": next(job_ids), "kind": kind, "label": label, "state": "waiting", "text": "", "fraction": None, **extra}
+    jobs.append(job)
+    del jobs[:-50]  # the page shows the last 12; the queue keeps its own reference to a waiting job
+    work.put((job, task))
+    return job
+
+
+def run_job(job, task):
+    def progress(text, fraction=None, expect=None):
+        """Either a real fraction, or how many seconds this step is expected to take."""
+        job.update(text=text, fraction=fraction, expect=expect, since=time.monotonic())
+
+    job["state"] = "running"
+    try:
+        job.update(text=task(progress) or "", state="done")
+    except Exception as error:
+        traceback.print_exc()
+        job.update(state="failed", text=str(error))
+
+
+def worker():
+    """One job at a time: recording and rendering both want the whole machine."""
+    settings_ok = False
+    while True:
+        try:
+            item = work.get(timeout=2)
+        except queue.Empty:
+            # A recording cut short by a crash is cleaned up here, as soon as CS2 is closed.
+            settings_ok = settings_ok or csdm.restore_settings()
+            if todo := [c for c in library() if needs_preview(c)]:
+                submit("preview", "Preparing the preview", lambda progress: prepare_previews(todo, progress))
+            continue
+        if item is None:
+            return
+        run_job(*item)
+
+
+def job_view(job):
+    view = {k: job[k] for k in job if k not in ("expect", "since")}
+    if job["state"] == "running" and job.get("expect"):
+        passed = time.monotonic() - job["since"]
+        view.update(fraction=min(passed / job["expect"], 0.97), left=max(job["expect"] - passed, 0))
+    return view
+
+
+# --- Library -------------------------------------------------------------
+
+@lru_cache(maxsize=512)
+def match_clips(demo, _modified, me):
+    m = json.loads((DATA / f"analysis/{demo}.json").read_text())
+    clips = [{**c, "id": f"{demo}_{c['start']}_{c['end']}", "demo": demo, "map": m["mapName"], "date": m["date"],
+              "order": (m["date"], c["start"])} for c in csdm.find_clips(m, me)]
+    return {"id": demo, "map": m["mapName"], "date": m["date"], "clips": clips}
+
+
+def matches():
+    me = csdm.steam_id()
+    files = [f for f in (DATA / "analysis").glob("*.json") if (DEMOS / f"{f.stem}.dem").exists()]
+    return sorted((match_clips(f.stem, f.stat().st_mtime, me) for f in files), key=lambda m: m["date"], reverse=True)
+
+
+def videos():
+    """Finished videos, newest first. A video's json file lists its clips and whether it is published."""
+    found = {}
+    for kind in edit.FORMATS:
+        for f in OUT.glob(f"*-{kind}.mp4"):
+            found.setdefault(f.name.removesuffix(f"-{kind}.mp4"), {})
+    for f in OUT.iterdir():
+        for name, files in found.items():
+            if f.suffix == ".mp4" and f.name.startswith(f"{name}-"):
+                files[f.name] = f.stat().st_size
+    result = []
+    for name in sorted(found, reverse=True):
+        note = OUT / f"{name}.json"
+        result.append({"clips": [], "published": False, **(json.loads(note.read_text()) if note.exists() else {}),
+                       "name": name, "files": found[name]})
+    return result
+
+
+def clip_file(clip):
+    return csdm.clip_path(clip["demo"], csdm.steam_id(), clip)
+
+
+@lru_cache(maxsize=1024)
+def read_offers(path, _modified):
+    return json.loads(path.read_text())
+
+
+def offers(clip_id):
+    """What moves.study found in a clip. Empty when it still has to be looked at, None when that failed."""
+    path = PREVIEW / f"{clip_id}.json"
+    found = read_offers(path, path.stat().st_mtime) if path.exists() else {}
+    return found if not found or found.get("version") == moves.VERSION else {}
+
+
+def library():
+    """Every clip. Published videos use theirs up, clips in unpublished ones can be used again."""
+    finished = videos()
+    used = {i for v in finished if v["published"] for i in v["clips"]}
+    reused = {i for v in finished for i in v["clips"]} - used
+    return [{**c, "clip": clip_file(c), "used": c["id"] in used, "reused": c["id"] in reused,
+             "offers": offers(c["id"])} for m in matches() for c in m["clips"]]
+
+
+def songs():
+    uses = [v.get("song") for v in videos()]
+    found = [f for f in MUSIC.iterdir() if f.suffix in AUDIO_TYPES and Path(f"{f}.beats.json").exists()]
+    found.sort(key=lambda f: -f.stat().st_mtime)
+    return [{"id": f.stem, "name": (MUSIC / f"{f.stem}.name").read_text(), "file": f.name, "uses": uses.count(f.stem)}
+            for f in found]
+
+
+def find_song(song):
+    found = next((f for f in MUSIC.iterdir() if f.stem == song and f.suffix in AUDIO_TYPES), None)
+    return found or abort(404)
+
+
+@lru_cache(maxsize=64)
+def read_beats(path):
+    return edit.analyse_music(path)
+
+
+PLAN_FIELDS = ("id", "score", "order", "start", "end", "kills", "reused", "map", "offers")  # what the planner reads
+ORDINARY_NAMES = {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White flash", "slide": "Slide", "rise": "Slide up",
+                  "zoom": "Zoom", "blur": "Blur"}
+
+# --- Choosing a video ----------------------------------------------------
+
+def choose(body):
+    """Turn the person's choices into one video. Anything they left open (None) is decided here."""
+    off, style, song, drop = body.get("off") or [], body.get("style"), body.get("song"), body.get("drop")
+    if drop is not None and not isinstance(drop, int):
+        raise ValueError("The drop has to be the start of a bar")
+    timing = body.get("timing")
+    if style not in (None, *edit.PRESETS) or timing not in (None, *edit.TIMINGS) or not set(off) <= {*edit.EFFECTS, *moves.MOVES}:
+        raise ValueError("Unknown style, timing or effect")
+    if song:
+        find_song(song)
+    all_songs = {s["id"]: s for s in songs()}
+    if not all_songs:
+        raise ValueError("Add a song first")
+    left_out = set(body.get("without") or [])
+    cuts = body.get("cuts") or {}
+    if not isinstance(cuts, dict) or not set(cuts.values()) <= {*edit.ORDINARY, *moves.MOVES}:
+        raise ValueError("Unknown transition")
+    cams = body.get("cams") or {}
+    if not isinstance(cams, dict) or not all(isinstance(c, dict) and c.get("shape") in edit.SHAPES and
+                                             (c["shape"] == "pov" or c.get("angle") in guncam.ANGLES) for c in cams.values()):
+        raise ValueError("Unknown camera")
+    usable = [c for c in library() if not c["used"] and c["id"] not in left_out | unplayable]
+    # The planner is on the server: it gets what it reads of each clip (no files), the songs' beats and the choices.
+    best = remote.plan({
+        "choice": {"song": song, "style": style, "timing": timing, "off": off, "drop": drop, "order": body.get("order"),
+                   "cuts": cuts, "cams": cams},
+        "clips": [{k: c[k] for k in PLAN_FIELDS} for c in usable],
+        "songs": [{"id": s, "uses": all_songs[s]["uses"], "music": {k: read_beats(find_song(s))[k] for k in ("beats", "bars", "drop")}}
+                  for s in ([song] if song else all_songs)]})
+    best["usable"] = {c["id"]: c for c in usable}
+    # one per shot: a replay is its clip again, with the camera it is filmed from
+    best["clips"] = [{**best["usable"][s["parent"] or s["id"]], "camera": s["camera"], "parent": s["parent"]}
+                     for s in best["line"]["shots"]] if best["line"] else []
+    best["problem"] = problem(body, best, usable, all_songs)
+    return best
+
+
+def problem(body, best, usable, all_songs):
+    """Why this can't be a video yet, or an empty string."""
+    seconds = best["seconds"]
+    if seconds > edit.MAX_SECONDS and body.get("order"):
+        return f"That is over {edit.MAX_SECONDS} seconds. Leave a clip out."
+    if seconds >= edit.MIN_SECONDS:
+        return ""
+    if not usable:
+        return "You have no unused clips."
+    if not best["line"]:
+        return "The song is too short around the drop. Move the drop or pick another song."
+    if len(best["clips"]) < len(usable):
+        return "This song has no room for a full minute around the drop. Move the drop or pick another song."
+    text = f"You are {ceil(edit.MIN_SECONDS - seconds)} seconds of clips short of a one-minute video."
+    if body.get("song") or body.get("style"):
+        other = choose({**body, "song": None, "style": None, "drop": None, "order": None})
+        if not other["problem"]:
+            text += f" You have enough with {all_songs[other['song']]['name']} in the {other['style'].title()} style."
+    return text
+
+
+def is_recorded(clip):
+    """Whether a clip's first-person recording is there."""
+    return clip["clip"].exists()
+
+
+def footage(clip):
+    """The recording a planned clip plays and the name of its small copies. clip["camera"] is what edit.with_cameras
+    gave it. First person while the free-camera recording is missing."""
+    cam = clip.get("camera")
+    filmed = cam and clip_file({**clip, "cam": cam["angle"]})
+    if not filmed or not filmed.exists():
+        return clip["clip"], clip["id"]
+    if cam["shape"] == "switch":
+        return filmed.with_name(f"{filmed.stem}_switch.mp4"), f"{clip['id']}-{cam['angle']}-switch"
+    return filmed, f"{clip['id']}-{cam['angle']}"
+
+
+def to_record(clips):
+    """The recordings these planned clips still need: first person, and the free camera where one is wanted."""
+    need = {}
+    for c in clips:
+        if not is_recorded(c):
+            need[c["id"]] = c
+        if (cam := c.get("camera")) and (c["id"], cam["angle"]) not in no_camera:
+            filmed = {**c, "camera": None, "cam": cam["angle"]}
+            if not clip_file(filmed).exists():
+                need[c["id"], cam["angle"]] = filmed
+    return list(need.values())
+
+
+# --- Pages and state -----------------------------------------------------
+
+@app.before_request
+def local_only():
+    if request.method == "OPTIONS":  # a CORS preflight carries no token; cors() answers it
+        return "", 204
+    # The Host check stops other websites from reaching this through a domain that points at 127.0.0.1;
+    # the token stops everything else on this machine.
+    if request.host != f"127.0.0.1:{PORT}" or not secrets.compare_digest(request.args.get("t", ""), TOKEN):
+        abort(403)
+
+
+@app.after_request
+def cors(response):
+    if (origin := request.headers.get("Origin")) in ORIGINS:  # errors too, or the page only sees "Load failed"
+        response.headers.update({"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type",
+                                 "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE"})
+    response.vary.add("Origin")
+    return response
+
+
+@app.errorhandler(ValueError)
+def bad_request(error):
+    return jsonify(error=str(error)), 400
+
+
+@app.get("/state")
+def state():
+    clips = [{k: c[k] for k in ("id", "demo", "map", "date", "round", "kills", "weapons", "tags", "score", "used", "reused")}
+             | {"kills": len(c["kills"]), "seconds": (c["end"] - c["start"]) / csdm.TICK, "recorded": is_recorded(c),
+                "ready": (PREVIEW / f"{c['id']}.mp4").exists(), "failed": c["id"] in unplayable} for c in library()]
+    return jsonify(clips=clips, matches=[{k: m[k] for k in ("id", "map", "date")} for m in matches()], songs=songs(),
+                   videos=videos(), jobs=[job_view(j) for j in jobs[-12:]], sizes=SIZES, effects=edit.EFFECTS, moves=moves.MOVES, ordinary=ORDINARY_NAMES,
+                   shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS, licensed=remote.licensed(),
+                   minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS,
+                   styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
+
+
+@app.post("/license")
+def add_license():
+    remote.activate(str(request.get_json().get("key") or ""))
+    remote.answers.clear()
+    return jsonify(ok=True)
+
+
+@app.delete("/license")
+def remove_license():
+    remote.sign_out()
+    return jsonify(ok=True)
+
+
+@app.get("/song/<song>")
+def song_info(song):
+    return jsonify(read_beats(find_song(song)))
+
+
+@app.get("/files/<kind>/<name>")
+def files(kind, name):
+    folder = {"music": MUSIC, "out": OUT, "preview": PREVIEW, "radar": DATA / "radar"}.get(kind) or abort(404)
+    if kind == "radar" and Path(name).stem in flight.RADARS:
+        flight.relief(Path(name).stem)  # made the first time it is needed
+    return send_from_directory(folder, name, as_attachment="download" in request.args)
+
+
+@app.post("/draft")
+def show_draft():
+    """What the video would be right now, with everything the preview needs to play it."""
+    best = choose(request.get_json())
+    missing = to_record(best["clips"])
+    seconds = sum(c["end"] - c["start"] for c in missing) / csdm.TICK
+    # video: the small copies to play, first person until the free camera's are made
+    shots = [{k: s[k] for k in ("id", "times", "source", "length", "drop", "transition", "camera", "parent")}
+             | {"curve": edit.curve(s, best["preset"]), "steps": s.get("steps"), "radar": s.get("radar"),
+                "video": stem if (PREVIEW / f"{(stem := footage(c)[1])}.mp4").exists() else c["id"]}
+             for s, c in zip(best["line"]["shots"], best["clips"])] if best["line"] else []
+    for i, shot in enumerate(shots[1:], 1):
+        # what the timeline can offer for the cut into this shot: the server's transitions from clips, and the ordinary ones
+        shot.update(kind=edit.kind_of(shot["transition"]), fits=best["fits"][i] + list(edit.ORDINARY))
+    return jsonify(song=best["song"], style=best["style"], seconds=best["seconds"], problem=best["problem"],
+                   shots=shots, spare=[i for i in best["usable"] if i not in {s["id"] for s in shots}],
+                   missing=len(missing), record_seconds=30 * len({c["demo"] for c in missing}) + 6 * seconds,
+                   preset={k: v for k, v in best["preset"].items() if k not in ("transitions", "drop", "moves")}, hold=moves.HOLD)
+
+
+# --- Adding demos --------------------------------------------------------
+
+def receive(folder, suffix, check=None):
+    """Stream an upload to disk, named by its hash."""
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".part") as tmp:
+        while chunk := request.stream.read(1 << 20):
+            if check and tmp.tell() == 0 and not chunk.startswith(check):
+                raise ValueError("That is not a CS2 demo file. Unpack .bz2 or .zst downloads first.")
+            digest.update(chunk)
+            tmp.write(chunk)
+        if not tmp.tell():
+            raise ValueError("That file is empty")
+        tmp.flush()
+        target = folder / f"{digest.hexdigest()}{suffix}"
+        if not target.exists():
+            shutil.copyfile(tmp.name, f"{target}.copy")
+            Path(f"{target}.copy").rename(target)
+    (folder / f"{target.stem}.name").write_text(Path(request.args.get("name", "")).name or "Unnamed")
+    return target
+
+
+@app.put("/demos")
+def add_demo():
+    demo = receive(DEMOS, ".dem", check=b"PBDEMS2\0")
+    if modified := request.args.get("modified", type=float):
+        os.utime(demo, (modified, modified))  # csdm takes the match date from the file
+
+    def task(progress):
+        if not (DATA / f"analysis/{demo.stem}.json").exists():
+            progress("Reading the demo", expect=10)
+            csdm.analyse(demo)
+    return submit("demo", f"Adding {request.args.get('name', 'a demo')}", task)
+
+
+def fetch_matches(progress):
+    """Download and read the matches Steam lists as recent. Returns a sentence about the result."""
+    progress("Getting your latest matches from Steam")
+    # Names are kept when a demo is removed, so removed matches stay away.
+    known = {f.read_text() for f in DEMOS.glob("*.name")}
+    added = broken = 0
+    with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+        found, failed = csdm.download_latest(Path(tmp), {n for n in known if n.endswith(".dem")})
+        for i, source in enumerate(found, 1):
+            progress(f"Reading match {i} of {len(found)}")
+            with source.open("rb") as f:
+                demo = DEMOS / f"{hashlib.file_digest(f, 'sha256').hexdigest()}.dem"
+            if not demo.exists():
+                source.replace(demo)
+                Path(f"{source}.info").replace(f"{demo}.info")  # csdm reads the match date from it
+                try:
+                    csdm.analyse(demo)
+                except (RuntimeError, OSError):
+                    traceback.print_exc()
+                    demo.unlink()
+                    Path(f"{demo}.info").unlink()
+                    broken += 1
+                    continue
+                added += 1
+            (DEMOS / f"{demo.stem}.name").write_text(source.name)
+    notes = [f"Added {added} new {'match' if added == 1 else 'matches'}." if added else "No new matches."]
+    if failed:
+        notes.append(f"{failed} could not be downloaded. Valve deletes older demos.")
+    if broken:
+        notes.append(f"{broken} could not be read.")
+    return " ".join(notes)
+
+
+@app.delete("/demos/<demo>")
+def remove_demo(demo):
+    if demo not in {f.stem for f in DEMOS.glob("*.dem")}:
+        abort(404)
+    for f in (DEMOS / f"{demo}.dem", DEMOS / f"{demo}.dem.info", DATA / f"analysis/{demo}.json"):
+        f.unlink(missing_ok=True)
+    return jsonify(ok=True)
+
+
+# --- Adding music --------------------------------------------------------
+
+def prepare_song(path):
+    try:
+        edit.analyse_music(path)
+    except (ValueError, subprocess.CalledProcessError) as error:
+        path.unlink()
+        raise ValueError(str(error) if isinstance(error, ValueError) else "This file has no readable audio") from error
+
+
+@app.put("/music")
+def add_music_file():
+    suffix = Path(request.args.get("name", "")).suffix.lower()
+    if suffix not in AUDIO_TYPES:
+        raise ValueError("Use an audio file: " + ", ".join(sorted(s[1:] for s in AUDIO_TYPES)))
+    path = receive(MUSIC, suffix)
+    return submit("music", f"Adding {request.args['name']}", lambda progress: progress("Finding the beat", expect=10) or prepare_song(path))
+
+
+@app.delete("/music/<song>")
+def remove_song(song):
+    """Forgets a song. Finished videos made with it are kept."""
+    path = next((MUSIC / s["file"] for s in songs() if s["id"] == song), None) or abort(404)
+    if any(j["kind"] == "export" and j["state"] in ("waiting", "running") for j in jobs):
+        raise ValueError("Wait until the video being made is finished")
+    for f in (path, Path(f"{path}.beats.json"), MUSIC / f"{song}.name"):
+        f.unlink(missing_ok=True)
+    return jsonify(ok=True)
+
+
+NO_LINKS = "Song search is not available here. Add a file instead."
+BROKEN_LINKS = "Song search isn't working right now. Add a file instead."
+
+
+def is_link(text):
+    return text.startswith(("https://", "http://"))
+
+
+@app.post("/music/search")
+def search_music():
+    text = request.get_json()["text"].strip()
+    if not LINKS:
+        raise ValueError(NO_LINKS)
+    if not text or is_link(text):
+        raise ValueError("Type a song or artist to search for")
+    found = subprocess.run([*YTDLP, "--flat-playlist", "-J", "--", f"ytsearch5:{text}"], capture_output=True, text=True)
+    if found.returncode:
+        print(found.stderr, file=sys.stderr)
+        raise ValueError(BROKEN_LINKS)
+    return jsonify([{"url": e["url"], "title": e["title"], "by": e.get("channel") or "", "seconds": e.get("duration")}
+                    for e in json.loads(found.stdout)["entries"]])
+
+
+@app.post("/music/download")
+def download_music():
+    url = request.get_json()["url"].strip()
+    if not LINKS:
+        raise ValueError(NO_LINKS)
+    if not is_link(url):
+        raise ValueError("That is not a link")
+    song = hashlib.sha256(url.encode()).hexdigest()
+
+    def task(progress):
+        progress("Downloading the song", expect=20)
+        got = subprocess.run([*YTDLP, "-f", "bestaudio", "-x", "--audio-format", "m4a", "--match-filters",
+                              "duration<1200 & !is_live", "--print", "title", "--no-simulate",
+                              "-o", str(MUSIC / f"{song}.%(ext)s"), "--", url], capture_output=True, text=True)
+        path = MUSIC / f"{song}.m4a"
+        if got.returncode or not path.exists():
+            print(got.stderr, file=sys.stderr)
+            # yt-dlp skips a track the duration filter rejects without an error
+            raise ValueError(BROKEN_LINKS if got.stderr.strip() else "Only tracks under 20 minutes work")
+        (MUSIC / f"{song}.name").write_text(got.stdout.strip().splitlines()[0])
+        progress("Finding the beat", expect=10)
+        prepare_song(path)
+    return submit("music", "Adding your song", task)
+
+
+# --- Making a video ------------------------------------------------------
+
+def needs_preview(clip):
+    return (is_recorded(clip) and not clip["used"] and clip["id"] not in unplayable
+            and (not (PREVIEW / f"{clip['id']}.mp4").exists() or offers(clip["id"]) == {}))
+
+
+def find_offers(demo, clips, progress):
+    """Look for what the transitions can use in these clips of one demo."""
+    progress("Looking for transitions", expect=20 + 3 * len(clips))
+    try:
+        for c, states in zip(clips, csdm.positions(demo, clips)):
+            moves.study(c, states, csdm.steam_id(), PREVIEW / c["id"])
+    except Exception:  # no internet for the outline model, a demo that is too old: ordinary transitions still work
+        traceback.print_exc()
+        for c in clips:
+            if not offers(c["id"]):
+                (PREVIEW / f"{c['id']}.json").write_text("null")
+
+
+def prepare_previews(clips, progress):
+    todo = list({c["id"]: c for c in clips if needs_preview(c)}.values())
+    for demo in {c["demo"] for c in todo if not offers(c["id"])}:
+        find_offers(demo, [c for c in todo if c["demo"] == demo and not offers(c["id"])], progress)
+    todo = [c for c in todo if not (PREVIEW / f"{c['id']}.mp4").exists()]
+    for n, c in enumerate(todo):
+        progress("Making small copies of your clips", fraction=n / len(todo))
+        try:
+            edit.make_preview(c["clip"], PREVIEW / c["id"])
+        except (RuntimeError, subprocess.CalledProcessError):
+            traceback.print_exc()
+            unplayable.add(c["id"])  # a damaged recording: leave it out instead of trying forever
+
+
+def prepare_cameras(clips, progress):
+    """The joined recordings and small copies the free-camera shots need, once their recordings are there."""
+    todo = [c for c in clips if c.get("camera") and footage(c)[1] != c["id"] and not (PREVIEW / f"{footage(c)[1]}.mp4").exists()]
+    for n, c in enumerate(todo):
+        progress("Making small copies of the gun cam shots", fraction=n / len(todo))
+        path, stem = footage(c)
+        try:
+            if c["camera"]["shape"] == "switch" and not path.exists():
+                guncam.join(c["clip"], clip_file({**c, "cam": c["camera"]["angle"]}),
+                            csdm.seconds(c, c["kills"][-1]) - SWITCH_EARLY, path)
+            edit.make_preview(path, PREVIEW / stem)
+        except (RuntimeError, subprocess.CalledProcessError):
+            traceback.print_exc()
+            no_camera.add((c["id"], c["camera"]["angle"]))
+
+
+@app.post("/start")
+def start():
+    """Everything up to the preview: get new matches, choose clips, record what is missing."""
+    body = request.get_json()
+    if csdm.cs2_running():
+        raise ValueError("CS2 is running. Close it first, this would force-close your game.")
+    if not songs():
+        raise ValueError("Add a song first")
+
+    def task(progress):
+        notes = []
+        if body.get("fetch"):
+            try:
+                notes.append(fetch_matches(progress))
+            except csdm.Blocked:
+                raise
+            except RuntimeError as error:
+                notes.append(str(error))
+        failed = no_cam = 0
+        while True:
+            best = choose(body)
+            prepare_previews(best["clips"], progress)
+            prepare_cameras(best["clips"], progress)
+            missing = to_record(best["clips"])
+            if best["problem"] or not missing:
+                break
+            # One match at a time; a clip that fails is replaced by the next best one on the next round.
+            group = [c for c in missing if c["demo"] == missing[0]["demo"]]
+            later = len(missing) - len(group)
+            try:
+                csdm.record(group[0]["demo"], csdm.steam_id(), group, lambda text, **how: progress(
+                    f"{text}, {later} more after this" if later else text, **how))
+            except csdm.Blocked:
+                raise
+            except (RuntimeError, OSError):
+                traceback.print_exc()
+            lost = {c["id"] for c in group if not c.get("cam") and not is_recorded(c)}
+            unplayable.update(lost)
+            failed += len(lost)
+            unfilmed = {(c["id"], c["cam"]) for c in group if c.get("cam") and not clip_file(c).exists()}
+            no_camera.update(unfilmed)  # those clips stay, in first person
+            no_cam += len(unfilmed)
+        if failed:
+            notes.append(f"CS2 could not play back {failed} {'clip' if failed == 1 else 'clips'}, which can happen with "
+                         "demos from before a game update.")
+        if no_cam:
+            notes.append(f"The gun cam could not be recorded for {no_cam} {'clip' if no_cam == 1 else 'clips'}; they play in first person.")
+        return " ".join(notes)
+    return submit("start", "Getting your clips ready", task)
+
+
+@app.post("/export")
+def export():
+    body = request.get_json()
+    formats = body["formats"]
+    if not formats or not set(formats) <= set(edit.FORMATS):
+        raise ValueError("Pick vertical, landscape or both")
+
+    def checked():
+        best = choose(body)
+        if best["problem"]:
+            raise ValueError(best["problem"])
+        if not all(map(is_recorded, best["clips"])):
+            raise ValueError("Some of these clips are not recorded yet")
+        return best
+    checked()
+
+    def task(progress):
+        best = checked()  # again: these clips may have been published in the meantime
+        line = best["line"]
+        for shot, clip in zip(line["shots"], best["clips"]):
+            shot.update(clip=footage(clip)[0], art=PREVIEW / clip["id"])
+        name = f"{datetime.now():%Y-%m-%d %H.%M.%S} {best['style']}"
+        with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+            made = edit.render(line, find_song(best["song"]), best["preset"], formats, Path(tmp), Path(tmp) / name, progress)
+            note = {"clips": [c["id"] for c in best["clips"]], "song": best["song"], "style": best["style"],
+                    "seconds": line["seconds"]}
+            (OUT / f"{name}.json").write_text(json.dumps(note))
+            for video in made:
+                video.replace(OUT / video.name)
+    return submit("export", "Making your video", task)
+
+
+def find_video(name):
+    return next((v for v in videos() if v["name"] == name), None) or abort(404)
+
+
+@app.post("/videos/<name>/published")
+def set_published(name):
+    find_video(name)
+    note = OUT / f"{name}.json"
+    if not note.exists():
+        raise ValueError("This video was made before the app kept track of clips")
+    published = request.get_json()["published"] is True
+    changed = OUT / f"{name}.json.copy"
+    changed.write_text(json.dumps({**json.loads(note.read_text()), "published": published}))
+    changed.replace(note)
+    return jsonify(ok=True)
+
+
+@app.delete("/videos/<name>")
+def delete_video(name):
+    """Deletes the files and puts the clips back in store."""
+    for f in find_video(name)["files"]:
+        (OUT / f).unlink()
+    (OUT / f"{name}.json").unlink(missing_ok=True)
+    return jsonify(ok=True)
+
+
+@app.post("/shrink")
+def shrink():
+    body = request.get_json()
+    source, size = OUT / body["file"], body["size"]
+    if source not in {f for kind in edit.FORMATS for f in OUT.glob(f"*-{kind}.mp4")}:
+        abort(404)
+    if size not in SIZES:
+        raise ValueError("Unknown file size")
+    target = OUT / f"{source.stem}-{size}MB.mp4"
+
+    def task(progress):
+        if not target.exists():
+            with tempfile.TemporaryDirectory(dir=DATA) as tmp:
+                edit.shrink(source, size, Path(tmp), progress).replace(target)
+    return submit("shrink", f"Making the {size} MB version", task, file=target.name)
+
+
+if __name__ == "__main__":
+    for folder in ("demos", "analysis", "music", "clips", "out", "preview"):
+        (DATA / folder).mkdir(parents=True, exist_ok=True)
+    lock = csdm.lock_data()
+    for leftover in [*DATA.glob("tmp*"), *DEMOS.glob("*.part"), *MUSIC.glob("*.part"), *(DATA / "models").glob("*.part"), *DATA.glob("*/*.copy")]:
+        shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
+
+    def stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    PORT = server.server_port
+    print(json.dumps({"ready": True, "port": PORT, "token": TOKEN}), flush=True)
+
+    def lifeline():
+        for _ in sys.stdin:  # shortcut: lines are ignored until the shell has something to send (the account token)
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)  # stdin closed: the shell is gone, even if it was killed
+    threading.Thread(target=lifeline, daemon=True).start()
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if any(j["state"] == "running" for j in jobs):
+            print("Finishing the current job so your CS2 settings are restored...")
+        while not work.empty():
+            work.get_nowait()
+        work.put(None)
+        thread.join()

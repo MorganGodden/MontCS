@@ -1,0 +1,434 @@
+// Plays the planned video live: the song drives the clock, small copies of the clips follow it.
+
+/** Source seconds for song time t, read off the curve that curve() in edit.py made: one value per frame. */
+export function remap(shot, t) {
+  const {curve} = shot, at = Math.min(Math.max((t - shot.times[0] + OVERRUN) * FPS, 0), curve.length - 1)
+  const i = Math.min(Math.floor(at), curve.length - 2)
+  return curve[i] + (curve[i + 1] - curve[i]) * (at - i)
+}
+
+const FPS = 60, OVERRUN = 0.25  // as in edit.py
+const MIXES = ['none', 'fade', 'fadewhite', 'smoothleft', 'smoothup', 'zoomin', 'hblur']
+// The transitions of moves.py. The numbers they run on come from frames() there, compose() draws the same as blend().
+const MOVES = {gun: 9, dive: 10, flick: 11, portal: 12, scope: 13, burn: 14, radar: 15}
+const ART = {gun: s => `/files/preview/${s.id}-gun.png`, portal: s => `/files/preview/${s.id}-outline.png`, burn: s => `/files/preview/${s.id}-flash.png`}
+const VERTEX = `attribute vec2 p; varying vec2 uv; void main() { uv = vec2(p.x * .5 + .5, .5 - p.y * .5); gl_Position = vec4(p, 0., 1.); }`
+// Each video frame is 960x710: the game picture, then the killfeed rows, then their mask.
+const FRAGMENT = `precision highp float;
+varying vec2 uv;
+uniform sampler2D a, b, art;
+uniform mat3 a0, a1, b0, b1, m0, m1;  // output to source pixels now and one frame later, and for the art
+uniform vec4 v, v1, v2, v3;
+uniform vec3 next;  // v.xyz one frame later
+uniform vec4 moveA, moveB;   // zoom margin, shift x, shift y, flash
+uniform float hasA, hasB, progress, vertical, killfeed, vignette;
+uniform int mix_;
+uniform vec4 grade;          // contrast, saturation, gamma, cool tint
+const float GAME = 1080. / 1420., FEED = 170. / 1420.;
+
+const vec2 SIZE = vec2(1920., 1080.);
+
+vec2 spot(vec2 at, vec4 move) {
+  vec2 s = vertical > .5 ? vec2(.5 + (at.x - .5) * 608. / 1920., at.y) : at;
+  return move.x + s * (1. - 2. * move.x) + move.yz;
+}
+vec3 finish(sampler2D tex, vec3 c, vec2 at) {
+  c = (c - .5) * grade.x + .5;
+  float grey = dot(c, vec3(.2126, .7152, .0722));
+  c = mix(vec3(grey), c, grade.y);
+  c = pow(clamp(c, 0., 1.), vec3(1. / grade.z));
+  c += grade.w * vec3(.03 * grey, 0., .04 * (1. - grey) - .03 * grey);
+  if (vertical > .5 && killfeed > .5) {
+    vec2 f = vec2(at.x, (at.y * 1920. - 250.) / 255.);
+    if (f.y > 0. && f.y < 1.) {
+      vec2 t = vec2((600. + f.x * 720.) / 1920., GAME + f.y * FEED);
+      c = mix(c, texture2D(tex, t).rgb, smoothstep(.4, .6, texture2D(tex, t + vec2(0., FEED)).r));
+    }
+  }
+  return c;
+}
+vec3 clip(sampler2D tex, float has, vec4 move, vec2 at) {
+  if (has < .5) return vec3(.09, .13, .17);
+  vec2 s = spot(at, move);
+  return finish(tex, texture2D(tex, vec2(s.x, clamp(s.y, 0.001, .999) * GAME)).rgb + move.w, at);
+}
+vec3 A(vec2 at) { return clip(a, hasA, moveA, at); }
+vec3 B(vec2 at) { return clip(b, hasB, moveB, at); }
+
+vec2 through(mat3 m, vec2 p) { vec3 h = m * vec3(p, 1.); return h.xy / h.z; }
+vec3 sweep(sampler2D tex, mat3 from, mat3 to, vec2 p) {
+  vec3 c = vec3(0.);
+  float grain = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);  // fine noise instead of stripes
+  for (int i = 0; i < 14; i++) {
+    float k = (float(i) + grain) / 14. * .8;
+    vec2 s = through(from * (1. - k) + to * k, p) / SIZE;
+    s = 1. - abs(mod(s, 2.) - 1.);  // mirrored past the edges
+    c += texture2D(tex, vec2(s.x, clamp(s.y, .001, .999) * GAME)).rgb;
+  }
+  return c / 14.;
+}
+
+// The map flight, the same as strip() in flight.py. Distances are radar pixels, v.w is how many game units one is.
+const vec3 SUN = vec3(.52, -.38, .76);
+float clear(vec2 at) {
+  float d = (texture2D(art, at / 1024.).r * 255. - 128.) / 127. * 32.;
+  return max(d, max(70. / v.w - distance(at, v1.xy), 70. / v.w - distance(at, v1.zw)));
+}
+const float FAR = 6500.;
+float spread(float away, float reach) {
+  return away > FAR - 600. ? smoothstep(0., 1., reach / FAR * 1.1) : smoothstep(0., 1., (reach - away) / (20. + reach * .03) + .5);
+}
+vec3 front(float away, float reach) {
+  float d = (away - reach) / (8. + reach * .02);
+  return away > FAR - 600. ? vec3(0.) : exp(-d * d) * vec3(.9, .75, .55);
+}
+vec3 model(mat3 rays, vec3 eye, vec2 p, out float away) {
+  vec3 ray = normalize(rays * vec3(p, 1.));
+  float wall = 200. / v.w, flat_ = max(length(ray.xy), 1e-6), down = max(-ray.z, 1e-6);
+  float ground = ray.z < -1e-6 ? eye.z / down : 1e5, t = ray.z < -1e-6 && eye.z > wall ? min((eye.z - wall) / down, 1e4) : 0.;
+  bool top = eye.z > wall && ray.z < -1e-6 && clear(eye.xy + ray.xy * t) < 0., side = false;
+  float limit = min(ground, 5000. / v.w);
+  if (ray.z > 1e-6) limit = min(limit, max(wall - eye.z, 0.) / ray.z);
+  for (int i = 0; i < 44; i++) {
+    if (top || side || t >= limit) break;
+    float d = clear(eye.xy + ray.xy * t);
+    if (d < .12) side = true; else t = min(t + d / flat_, limit);
+  }
+  bool floor_ = !top && !side && ray.z < 0. && t >= ground * .999;
+  vec3 at = eye + ray * t, tex = texture2D(art, at.xy / 1024.).rgb;
+  float d = clear(at.xy);
+  vec2 g = vec2(clear(at.xy + vec2(.7, 0.)) - clear(at.xy - vec2(.7, 0.)), clear(at.xy + vec2(0., .7)) - clear(at.xy - vec2(0., .7)));
+  g /= max(length(g), 1e-6);
+  float lit = 1., s = .8;
+  for (int i = 0; i < 14; i++) {
+    float near = clear(at.xy + s * SUN.xy + (side ? g : vec2(0.)));
+    if (at.z + s * SUN.z < wall) lit = min(lit, clamp(.5 + near * 5. / s, 0., 1.));
+    s += clamp(near, .8, 8.);
+  }
+  if (top) lit = 1.;
+  lit *= side ? max(dot(g, SUN.xy), 0.) : SUN.z;
+  float warm = clamp((tex.b * 255. - 128.) / 127., -.35, .35), tone = .12 + .4 * clamp(tex.g * 255. / 110., 0., 1.4);
+  vec3 base = vec3(.93, .9, .86) * (floor_ ? tone : top ? .8 : .9) * (1. + vec3(warm, warm * .1, -warm) * (floor_ ? 1. : 0.));
+  float open_ = floor_ ? .45 + .55 * pow(clamp(d * v.w / 110., 0., 1.), .6) : side ? .5 + .5 * clamp(at.z / wall, 0., 1.) : 1.;
+  vec3 c = base * (lit * vec3(1.12, .94, .72) + open_ * vec3(.36, .42, .5));
+  away = t * v.w;
+  if (top) c += clamp(1. + d * v.w / (3. + away / 500.), 0., 1.) * .22;
+  vec2 way = v1.zw - v1.xy;
+  float k = clamp(dot(at.xy - v1.xy, way) / max(dot(way, way), 1e-6), 0., 1.), off = distance(at.xy, v1.xy + way * k) * v.w;
+  float line = off / (7. + away / 300.), goal = distance(at.xy, v1.zw) * v.w, ring = (goal - 95.) / (5. + away / 400.);
+  float trace = (exp(-line * line) + .2 * exp(-off / 70.)) * smoothstep(0., 1., (v2.w - k) / .05 + .5);
+  if (!side) c += max(trace, exp(-ring * ring) + .35 * exp(-goal / 70.)) * smoothstep(200., 700., away) * vec3(1.1, .24, .1);
+  bool seen = floor_ || top || side;
+  c = mix(c, v2.rgb * mix(vec3(1.), vec3(.45, .66, .92), clamp(ray.z * 1.8 + .1, 0., 1.)), seen ? 1. - exp(-away * away / 9e6) : 1.);
+  if (!seen) away = 6000.;
+  return c;
+}
+vec3 compose(vec2 p) {
+  vec2 off = p - SIZE / 2.;
+  if (mix_ == 9) {
+    float slid = -a0[2][0], soft = max(abs(a1[2][0] - a0[2][0]), 2.);
+    float there = v.x > 0. ? smoothstep(0., 1., (p.x - slid) / soft) : smoothstep(0., 1., (1920. + slid - p.x) / soft);
+    return mix(mix(sweep(b, b0, b1, p), sweep(a, a0, a1, p), there), texture2D(a, vec2(p.x / 1920., clamp(p.y / 1080., .001, .999) * GAME)).rgb,
+      texture2D(art, p / SIZE).r * (1. - v.y));
+  }
+  if (mix_ <= 11) return progress < .5 ? sweep(a, a0, a1, p) : sweep(b, b0, b1, p);
+  if (mix_ == 12) {
+    float edge = (texture2D(art, through(m0, p) / SIZE).r - .5) * 32. * v.x;
+    float inside = smoothstep(-1., 1., edge) * v.y, near = min(edge, 0.) / 9.;
+    return mix(sweep(a, a0, a1, p), sweep(b, b0, b1, p), inside)
+      + exp(-near * near) * (1. - inside) * (1. - progress) * v.y * vec3(1., .35, .35);
+  }
+  if (mix_ == 13) return (mix(sweep(a, a0, a1, p), sweep(b, b0, b1, p), v.y) + v.z) * (1. - smoothstep(v.x - 14., v.x, length(off)));
+  if (mix_ == 14) {
+    float gone = smoothstep(0., .08, texture2D(art, p / SIZE).r - 1. + 1.1 * progress);
+    return mix(sweep(a, a0, a0, p), sweep(b, b0, b0, p), gone) + (1. - abs(2. * gone - 1.)) * (1. - progress) * vec3(1.3, .8, .3);
+  }
+  vec3 c = vec3(0.);
+  float away, grain = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  for (int i = 0; i < 3; i++) {  // a few moments between this frame and the next, for motion blur
+    float k = (float(i) + grain) / 3. * .8, far;
+    if ((v.z - 200. / v.w) * (next.z - 200. / v.w) < 0.) k = 0.;  // rising past the walls: before and after do not mix
+    c += clamp(model(m0 * (1. - k) + m1 * k, v.xyz + (next - v.xyz) * k, p, far), 0., 1.) / 3.;
+    if (i == 0) away = far;
+  }
+  // the footage turns into the model from the player outwards, and back at the other end
+  if (v3.x < FAR) c = mix(sweep(a, a0, a0, p), c, spread(away, v3.x)) + front(away, v3.x);
+  if (v3.y > 0.) c = mix(c, sweep(b, b0, b0, p), spread(away, v3.y)) + front(away, v3.y);
+  return c;
+}
+void main() {
+  vec3 c;
+  float p = progress;
+  if (mix_ >= 9) {
+    vec3 drawn = compose(spot(uv, moveB) * SIZE) + moveB.w;
+    c = p < .5 ? finish(a, drawn, uv) : finish(b, drawn, uv);
+  } else if (mix_ == 0) c = B(uv);
+  else if (mix_ == 2) c = p < .5 ? mix(A(uv), vec3(1.), smoothstep(0., .4, p)) : mix(vec3(1.), B(uv), smoothstep(.5, 1., p));
+  else if (mix_ == 3) c = mix(A(uv), B(uv), smoothstep(0., 1., uv.x + p * 2. - 1.));
+  else if (mix_ == 4) c = mix(A(uv), B(uv), smoothstep(0., 1., uv.y + p * 2. - 1.));
+  else if (mix_ == 5) c = mix(A(.5 + (uv - .5) * max(1. - p * 2., .02)), B(uv), smoothstep(.5, 1., p));
+  else if (mix_ == 6) {
+    float spread = .22 * (1. - abs(p * 2. - 1.));
+    c = vec3(0.);
+    for (int i = 0; i < 12; i++) { vec2 at = vec2(clamp(uv.x + spread * (float(i) / 11. - .5), 0., 1.), uv.y); c += mix(A(at), B(at), p); }
+    c /= 12.;
+  } else c = mix(A(uv), B(uv), p);
+  vec2 d = uv - .5;
+  if (vertical > .5) d.x *= 608. / 1920.;
+  float fall = cos(min(length(d) / .707 * vignette, 1.5));
+  gl_FragColor = vec4(c * fall * fall * fall * fall, 1.);
+}`
+
+export class Preview {
+  /** url turns a path on the engine (/files/...) into an address the page can fetch. */
+  constructor(canvas, {onTime, onState, url = path => path}) {
+    Object.assign(this, {canvas, onTime, onState, url, line: null, vertical: true, volume: 0.8, time: 0, playing: false,
+      videos: new Map(), files: new Map(), songUrl: '', playId: 0})
+    const gl = this.gl = canvas.getContext('webgl', {preserveDrawingBuffer: true})
+    this.works = Boolean(gl)
+    if (gl) this.setup(gl)
+    const loop = () => { this.frame(); requestAnimationFrame(loop) }
+    requestAnimationFrame(loop)
+  }
+
+  setup(gl) {
+    const program = gl.createProgram()
+    for (const [type, code] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+      const shader = gl.createShader(type)
+      gl.shaderSource(shader, code); gl.compileShader(shader)
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+      gl.attachShader(program, shader)
+    }
+    gl.linkProgram(program); gl.useProgram(program)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+    const p = gl.getAttribLocation(program, 'p')
+    gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0)
+    this.uniform = name => gl.getUniformLocation(program, name)
+    this.textures = [0, 1, 2].map(unit => {
+      const texture = gl.createTexture()
+      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture)
+      for (const [key, value] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, key, value)
+      return texture
+    })
+    gl.uniform1i(this.uniform('a'), 0); gl.uniform1i(this.uniform('b'), 1); gl.uniform1i(this.uniform('art'), 2)
+  }
+
+  /** line: the /draft answer. ready: ids of clips that have preview files. */
+  set(line, songUrl, ready, vertical) {
+    const before = JSON.stringify([this.line?.shots, this.line?.preset.shots, this.songUrl])
+    Object.assign(this, {line, ready, vertical, songUrl})
+    const [w, h] = vertical ? [540, 960] : [960, 540]
+    if (this.canvas.width !== w) Object.assign(this.canvas, {width: w, height: h})
+    this.start = line.shots[0].times[0]
+    this.end = line.shots.at(-1).times.at(-1)
+    this.time = Math.min(this.time, this.end - this.start)
+    this.prefetch()
+    if (this.playing && before !== JSON.stringify([line.shots, line.preset.shots, songUrl])) this.play()
+    this.onTime(this.time)
+  }
+
+  // --- Files
+  // Everything is downloaded completely and kept. A <video> pointed at the server keeps its connection open, and
+  // browsers allow only six of those, so a few of them would block every other request of the page.
+  /** The file as decoded sound, or as a local address for a video. Each is fetched once. */
+  file(url) {
+    if (!this.files.has(url)) {
+      const entry = {value: null}
+      entry.promise = (async () => {
+        const answer = await fetch(this.url(url))
+        if (!answer.ok) throw new Error('A preview file is missing. Reload the page.')
+        entry.value = url.endsWith('.mp4') ? URL.createObjectURL(await answer.blob())
+          : url.endsWith('.png') ? await createImageBitmap(await answer.blob(), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})
+          : await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await answer.arrayBuffer())
+        return entry.value
+      })()
+      entry.promise.catch(() => this.files.delete(url))  // try again next time it is needed
+      this.files.set(url, entry)
+    }
+    return this.files.get(url)
+  }
+  clipFiles(id) { return [`/files/preview/${id}.mp4`, `/files/preview/${id}.m4a`] }
+
+  /** The address of the picture the transition into shots[k] needs, if any. */
+  art(k) {
+    const s = this.line.shots[k], kind = s.steps && s.transition[0]
+    return kind === 'radar' ? `/files/radar/${s.radar}.png` : ART[kind]?.(this.line.shots[k - 1])
+  }
+
+  /** Load the song, then the clips in the order they play, a few at a time. */
+  async prefetch() {
+    const run = this.prefetchRun = {}
+    const urls = [this.songUrl, ...this.line.shots.flatMap((s, k) => [this.art(k), ...this.ready.has(s.id) ? this.clipFiles(s.id) : []].filter(Boolean))]
+    const next = async () => { while (urls.length && this.prefetchRun === run) await this.file(urls.shift()).promise.catch(() => {}) }
+    await Promise.all([next(), next(), next()])
+  }
+
+  // --- Sound
+
+  async play() {
+    if (!this.line) return
+    this.silence()
+    const id = ++this.playId
+    this.audio ??= new AudioContext()
+    this.onState('loading')
+    try {
+      await this.audio.resume()
+      const now = this.line.shots.findLast(s => s.times[0] <= this.start + this.time) ?? this.line.shots[0]
+      // only what is needed to start; gunshots join in when their files arrive
+      await Promise.all([this.file(this.songUrl).promise, this.ready.has(now.id) && this.file(this.clipFiles(now.id)[0]).promise])
+    } catch (error) {
+      if (id === this.playId) { this.playing = false; this.onState('paused') }
+      throw error
+    }
+    if (id !== this.playId) return  // paused or restarted while loading
+    if (this.time > this.end - this.start - 0.2) this.time = 0
+    const {audio} = this, zero = audio.currentTime + 0.12
+    this.gain = audio.createGain(); this.gain.gain.value = this.volume
+    const limiter = audio.createDynamicsCompressor()
+    Object.assign(limiter.threshold, {value: -3}); limiter.ratio.value = 20; limiter.attack.value = 0.002
+    limiter.connect(this.gain).connect(audio.destination)
+    this.nodes = []
+    const add = (buffer, when, offset, length, level, envelope) => {
+      const node = audio.createBufferSource(), gain = audio.createGain()
+      node.buffer = buffer; gain.gain.value = level
+      if (envelope) {
+        gain.gain.setValueAtTime(0, when); gain.gain.linearRampToValueAtTime(level, when + 0.05)
+        gain.gain.setValueAtTime(level, when + 0.35); gain.gain.linearRampToValueAtTime(0, when + length)
+      }
+      node.connect(gain).connect(limiter); node.start(when, offset, length); this.nodes.push(node)
+    }
+    add(this.file(this.songUrl).value, zero, this.start + this.time, this.end - this.start - this.time, 0.85)
+    this.zero = zero - this.time
+    const {zero: origin, start} = this, level = this.line.preset.shots
+    if (level) for (const s of this.line.shots.filter(s => this.ready.has(s.id))) {
+      this.file(this.clipFiles(s.id)[1]).promise.then(sound => {
+        if (id !== this.playId) return
+        for (let i = 1; i < s.times.length - 1; i++) {
+          const from = Math.max(s.source[i] - 0.15, 0), when = origin + s.times[i] - (s.source[i] - from) - start
+          if (when > audio.currentTime) add(sound, when, from, 0.75, level, true)
+        }
+      }).catch(() => {})
+    }
+    this.playing = true
+    this.onState('playing')
+  }
+
+  silence() { this.nodes?.forEach(n => { try { n.stop() } catch { /* not started yet */ } }); this.nodes = [] }
+  pause() {
+    this.playId++; this.silence(); this.playing = false
+    for (const v of this.videos.values()) v.pause()
+    this.onState('paused')
+  }
+  seek(time) {
+    this.time = Math.min(Math.max(time, 0), this.end - this.start)
+    this.playing ? this.play() : this.onTime(this.time)
+  }
+  setVolume(volume) { this.volume = volume; if (this.gain) this.gain.gain.value = volume }
+
+  // --- Picture
+  video(id) {
+    if (!this.ready.has(id)) return null
+    const src = this.file(this.clipFiles(id)[0]).value
+    if (!src) return null
+    let v = this.videos.get(id)
+    if (!v) {
+      v = Object.assign(document.createElement('video'), {muted: true, playsInline: true, preload: 'auto', src})
+      this.videos.set(id, v)
+    }
+    return v
+  }
+
+  /** Keep a clip's video where the plan wants it: adjust its speed while playing, jump when it is far off. */
+  follow(shot, t, still) {
+    const v = this.video(shot.id)
+    if (!v || v.readyState < 1) return null
+    const at = s => Math.min(Math.max(remap(shot, s), 0), Math.min(shot.length, v.duration) - 0.02)
+    const want = at(t), off = want - v.currentTime
+    if (this.playing && !still) {
+      if (Math.abs(off) > 0.25 && !v.seeking) v.currentTime = want
+      const rate = Math.min(Math.max((at(t + 0.05) - want) / 0.05 + off * 5, 0.07), 8)
+      if (Math.abs(rate - v.playbackRate) > 0.04) v.playbackRate = rate
+      if (v.paused) v.play().catch(() => {})
+    } else {
+      if (!v.paused) v.pause()
+      if (Math.abs(off) > (this.playing ? 0.05 : 0.01) && !v.seeking) v.currentTime = want
+    }
+    return v
+  }
+
+  move(shot, t, earlier = []) {
+    const {zoom, shake, flash} = this.line.preset
+    const kills = [...earlier, ...shot.times.slice(1, -1)].filter(k => t >= k)
+    const pulse = rate => kills.reduce((sum, k) => sum + Math.exp(-rate * (t - k)), 0)
+    const hit = Math.min(1.3, pulse(6)), n = Math.round((t - shot.times[0]) * FPS)
+    return [(1 - 1 / (1 + Math.max(zoom, shake ? 0.02 : 0) * hit)) / 2, shake * hit * Math.sin(n * 2.1) / 1920,
+      shake * hit * Math.sin(n * 2.9) / 1080, flash * Math.min(1, pulse(14))]
+  }
+
+  frame() {
+    if (!this.line || !this.works) return
+    if (this.playing) {
+      this.time = Math.max(this.audio.currentTime - this.zero, 0)
+      if (this.time >= this.end - this.start) { this.time = this.end - this.start; this.pause() }
+      this.onTime(this.time)
+    }
+    const {gl, line} = this, {shots, preset} = line, t = this.start + this.time
+    let i = shots.length - 1
+    while (i > 0 && t < shots[i].times[0]) i--
+    // A transition is centred on its cut: find the one that is running, if any
+    let from = null, to = shots[i], name = 'none', progress = 0, echo = []
+    for (const k of [i, i + 1]) {
+      const s = shots[k], [kind, frames] = s?.transition ?? ['none', 0], half = frames / 2 / FPS
+      const start = s?.steps ? (Math.round(s.times[0] * FPS) - frames / 2) / FPS : s?.times[0] - half  // as transition_start() in edit.py
+      if (s && k > 0 && t >= start && t < start + 2 * half) { from = shots[k - 1]; to = s; name = kind; progress = (t - start) / half / 2 }
+      if (s?.steps && k === i) echo = shots[k - 1].times.slice(1, -1)  // the kill before it still shakes the picture
+    }
+    const own = from && to.steps, kept = own && line.hold.includes(name)
+    if (own) echo = from.times.slice(1, -1)
+    const active = [from, to], next = shots[shots.indexOf(to) + 1]
+    const uniform = (key, ...values) => gl[`uniform${values.length}f`](this.uniform(key), ...values)
+    active.forEach((shot, unit) => {
+      const still = kept && shot === from, v = shot && this.follow(shot, still ? (Math.round(to.times[0] * FPS) - to.transition[1] / 2) / FPS : t, still)
+      if (shot && v && v.readyState >= 2) {
+        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, this.textures[unit])
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v)
+      }
+      uniform(unit ? 'hasB' : 'hasA', v && v.readyState >= 2 ? 1 : 0)
+      uniform(unit ? 'moveB' : 'moveA', ...(shot ? this.move(shot, t, shot === to ? echo : []) : [0, 0, 0, 0]))
+    })
+    if (own) {
+      const at = progress * (to.steps.length - 1), k = Math.min(Math.floor(at), to.steps.length - 2), between = at - k
+      const step = (key, n) => to.steps[n][key].map((x, j) => x + (to.steps[Math.min(n + 1, to.steps.length - 1)][key][j] - x) * between)
+      const matrix = (name, m) => gl.uniformMatrix3fv(this.uniform(name), false, [0, 3, 6, 1, 4, 7, 2, 5, 8].map(j => m[j]))
+      for (const key of ['a', 'b']) { matrix(key + '0', step(key, k)); matrix(key + '1', step(key, k + 1)) }
+      matrix('m0', step('m', k)); matrix('m1', step('m', k + 1))
+      const values = step('v', k)
+      for (let i = 0; i * 4 < values.length; i++) uniform('v' + (i || ''), ...values.slice(i * 4, i * 4 + 4))
+      uniform('next', ...step('v', k + 1).slice(0, 3))
+      const url = this.art(shots.indexOf(to)), picture = url && this.file(url).value
+      if (picture && this.shown !== url) {
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.textures[2])
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture); this.shown = url
+      }
+      if (url && this.shown !== url) name = 'fade'  // still loading
+    }
+    if (next) {  // have the next clip waiting at its first frame
+      const v = this.video(next.id), first = next.times[0] - next.transition[1] / 2 / FPS
+      if (v && v.readyState >= 1 && v.paused && !v.seeking) {
+        const want = Math.max(remap(next, first), 0)
+        if (Math.abs(v.currentTime - want) > 0.05) v.currentTime = want
+      }
+    }
+    for (const [id, v] of this.videos) if (!active.some(s => s?.id === id) && next?.id !== id) {
+      v.pause(); v.removeAttribute('src'); v.load(); this.videos.delete(id)
+    }
+    const number = (key, otherwise) => Number((preset.color || '').match(new RegExp(`${key}=([\\d.]+)`))?.[1] ?? otherwise)
+    uniform('grade', number('contrast', 1), number('saturation', 1), number('gamma', 1), /colorbalance/.test(preset.color) ? 1 : 0)
+    uniform('vignette', preset.vignette ? Math.PI / Number(preset.vignette.split('/')[1]) : 0)
+    uniform('killfeed', preset.killfeed ? 1 : 0); uniform('vertical', this.vertical ? 1 : 0); uniform('progress', progress)
+    gl.uniform1i(this.uniform('mix_'), MOVES[name] ?? MIXES.indexOf(name))
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+}

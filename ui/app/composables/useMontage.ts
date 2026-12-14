@@ -1,0 +1,177 @@
+// Everything the page knows: what the engine (app.py) reports, the planned video, and what the person decided.
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { relaunch } from '@tauri-apps/plugin-process'
+import { check } from '@tauri-apps/plugin-updater'
+import type { Preview } from '~/utils/preview'
+
+const state = shallowRef<any>(null)
+const draft = shallowRef<any>(null)
+const problem = ref('')
+const stopped = ref('')  // why the engine is gone, once it is
+const selected = ref<string | null>(null)
+const openStep = ref<string | undefined>()
+const songInfo = shallowRef<any>(null)
+const preview = shallowRef<Preview | null>(null)
+const time = ref(0)  // seconds into the video
+const span = ref<[number, number]>([0, 0])  // where the video starts and ends in the song
+const playState = ref<'loading' | 'playing' | 'paused'>('paused')
+const copying = reactive(new Map<symbol, string>())
+const wanted = new Set<string>()
+// What the person decided. null means: decide for me.
+const choice = reactive<any>({
+  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, style: null, timing: null, off: [], formats: ['vertical'],
+  ...JSON.parse((import.meta.client && localStorage.getItem('look')) || '{}'),
+})
+let toast: ReturnType<typeof useToast> | null = null
+let songId: string | null = null
+
+const keepLook = () => localStorage.setItem('look', JSON.stringify({ style: choice.style, timing: choice.timing, off: choice.off, formats: choice.formats }))
+// a replay (id~replay) is its clip again
+const clip = (id: string | null) => state.value?.clips.find((c: any) => c.id === id?.split('~')[0])
+const cut = (a: any, b: any) => `${a.id}>${b.id}`
+const named = (kind: string) => state.value.moves[kind] ?? state.value.ordinary[kind]
+const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length))
+
+async function api(path: string, options: any = {}) {
+  if (options.json) options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.json) }
+  let r
+  try { r = await fetch(engineUrl(path), options) } catch { throw new Error('MontCS cannot reach its engine.') }
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(body.error || `The app answered with error ${r.status}`)
+  return body
+}
+/** Waits for the engine the shell starts, and notices when it stops. */
+async function connect() {
+  await listen('engine-exit', () => { stopped.value = 'Its engine stopped. Your videos and clips are safe.'; state.value = null })
+  try { setEngine(await invoke('engine')) } catch (e: any) { stopped.value = String(e) }
+}
+/** Offers a newer MontCS when there is one. Only release builds have the updater; elsewhere check() fails quietly. */
+async function offerUpdate() {
+  const update = await check().catch(() => null)
+  if (!update) return
+  toast?.add({
+    title: `MontCS ${update.version} is ready to install`, description: update.body, duration: 0,
+    actions: [{ label: 'Install and restart', onClick: () => act(async () => {
+      // a restart in the middle of a recording would leave CS2's settings changed until it finishes
+      if (state.value?.jobs.some((j: any) => j.state === 'running')) throw new Error('Wait until the current job is done, then install the update.')
+      await update.downloadAndInstall()
+      await relaunch()
+    }) }],
+  })
+}
+async function act(fn: () => unknown) {
+  try { await fn() } catch (e: any) { toast?.add({ title: e.message, color: 'error', duration: 12000 }) }
+}
+
+// --- Keeping up with the app
+let library = '', videoNames: string[] | null = null, polling = false
+async function refresh() {
+  if (polling) return
+  polling = true
+  try {
+    state.value = await api('/state')
+    const s = state.value, now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed])  // what a new plan needs
+    const names = s.videos.map((v: any) => v.name)
+    if (videoNames && names.some((n: string) => !videoNames!.includes(n))) {
+      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {} })  // the next video starts fresh
+      openStep.value = 'finished'
+    }
+    videoNames = names
+    if (now !== library) { library = now; await plan() }
+    finishDownloads()
+  } catch (e: any) { state.value = null; library = ''; problem.value = e.message } finally { polling = false }
+}
+
+let planCall = 0
+async function plan() {
+  const call = ++planCall
+  let next: any = null, why = ''
+  try { next = await api('/draft', { json: choice }) } catch (e: any) { why = e.message }
+  if (next?.shots.length && songId !== next.song) {  // the timeline needs the song with the draft
+    const info = await api('/song/' + next.song).catch(() => null)
+    if (call !== planCall) return
+    songInfo.value = info; songId = info && next.song
+  }
+  if (call !== planCall) return
+  draft.value = next; problem.value = why || next?.problem || ''
+  // a choice for two clips that are no longer next to each other is forgotten
+  const pairs = new Set(next?.shots.slice(1).map((s: any, i: number) => cut(next.shots[i], s)))
+  for (const key in choice.cuts) if (next && !pairs.has(key)) delete choice.cuts[key]
+  if (next?.shots.length) {
+    const file = state.value.songs.find((s: any) => s.id === next.song).file
+    // The preview finds a shot's small copies by its id: give it the ones to play (video), gun cam or first person.
+    const ready = new Set(state.value.clips.filter((c: any) => c.ready).map((c: any) => c.id))
+    const shots = next.shots.map((s: any) => ({ ...s, id: s.video ?? s.id }))
+    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)), choice.formats[0] !== 'landscape')
+  } else if (preview.value?.playing) preview.value.pause()
+  if (!next?.shots.some((s: any) => s.id === selected.value)) selected.value = null
+}
+
+// --- Actions
+const start = (fetchMatches: boolean) => act(async () => { preview.value?.pause(); await api('/start', { json: { ...choice, fetch: fetchMatches } }); await refresh() })
+const exportVideo = () => act(async () => {
+  preview.value?.pause()
+  await api('/export', { json: { ...choice, song: draft.value.song, style: draft.value.style, order: order() } })
+  await refresh()
+})
+const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {} }); plan() }
+/** The clips in their order. Replays are not in it: they follow their clip. */
+const order = () => draft.value.shots.filter((s: any) => !s.parent).map((s: any) => s.id)
+
+/** Once clips are arranged by hand, the song and style they were arranged for stay. */
+function pin() { choice.song = draft.value.song; choice.style = draft.value.style }
+function move(id: string, to: number) {
+  const ids = order(), from = ids.indexOf(id)
+  if (from < 0 || to < 0 || to >= ids.length || to === from) return
+  ids.splice(to, 0, ...ids.splice(from, 1))
+  pin(); choice.order = ids; selected.value = id; plan()
+}
+function leaveOut(id: string) {
+  pin(); choice.without.push(id)
+  if (choice.order) choice.order = choice.order.filter((x: string) => x !== id)
+  plan()
+}
+function addSpare(id: string, after: number) {
+  const ids = order(), at = ids.indexOf(draft.value.shots[after]?.id.split('~')[0])
+  ids.splice(after < 0 ? ids.length - 1 : at + 1, 0, id)
+  pin(); choice.order = ids; selected.value = id; plan()
+}
+function setCut(key: string, kind: string) { pin(); if (kind) choice.cuts[key] = kind; else delete choice.cuts[key]; plan() }
+/** How a clip is filmed: shape is a key of state.shapes, angle of state.angles. */
+function setCam(id: string, shape: string, angle: string) { pin(); choice.cams[id] = { shape, angle }; plan() }
+function moveDrop(beat: number) { choice.drop = beat; choice.song = draft.value.song; plan() }
+
+function upload(kind: string, file: File) {
+  return act(async () => {
+    const id = Symbol(); copying.set(id, `Copying ${file.name}`)
+    try { await api(`/${kind}?name=${encodeURIComponent(file.name)}&modified=${file.lastModified / 1000}`, { method: 'PUT', body: file }) }
+    finally { copying.delete(id); await refresh() }
+  })
+}
+async function take(files: File[]) { for (const f of files) await upload(/\.dem$/i.test(f.name) ? 'demos' : 'music', f) }
+
+/** Asks for a smaller copy if needed, and offers to save it once the engine has made it. */
+const download = (file: string, size: number | null) => act(async () => {
+  wanted.add(file)
+  if (size && !state.value.videos.some((v: any) => file in v.files)) await api('/shrink', { json: { file: file.replace(`-${size}MB.mp4`, '.mp4'), size } })
+  await refresh()
+})
+function finishDownloads() {
+  for (const file of wanted) {
+    const job = state.value.jobs.findLast((j: any) => j.file === file)
+    if (state.value.videos.some((v: any) => file in v.files)) {
+      wanted.delete(file)
+      act(() => invoke('save_video', { name: file }))  // the shell's Save dialog, then it copies the file
+    } else if (job?.state === 'failed') wanted.delete(file)
+  }
+}
+
+export function useMontage() {
+  toast ??= useToast()
+  return {
+    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
+    api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
+    move, leaveOut, addSpare, setCut, setCam, moveDrop, take, download,
+  }
+}
