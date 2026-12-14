@@ -9,3 +9,4 @@ ui/dist
 spikes/
 *.log
 THIRD_PARTY_NOTICES.txt
+build/

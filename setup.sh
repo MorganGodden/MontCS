@@ -9,9 +9,10 @@ CSDM_SHA256=7c8c14e70990ab230c6484979709231f2ed9df80bef9b0f8a45560b827333ce3
 FFMPEG_BUILD=autobuild-2026-12-14-12-45/ffmpeg-n9.1-34-g0cad0744d7-linux64-lgpl-9.1.tar.xz
 FFMPEG_SHA256=cc9bfe301e66c8b6c62ac5c0a97fa972a0ac705ba20b81a3cb14bc17ca2c7177
 
-for tool in python3 node npm curl; do
+for tool in python3 node npm curl cargo; do
   command -v "$tool" >/dev/null || { echo "Missing: $tool. Install it, then run this again." >&2; exit 1; }
 done
+pkg-config --exists webkit2gtk-4.1 || { echo "Missing: WebKitGTK 4.1 (webkit2gtk-4.1). Install it, then run this again." >&2; exit 1; }
 
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -35,4 +36,4 @@ if [ "$(cat vendor/ffmpeg/.build 2>/dev/null)" != "$FFMPEG_BUILD" ]; then
 fi
 
 (cd ui && npm ci && npm run build)
-echo "Done. Start with: .venv/bin/python app.py  then open http://127.0.0.1:5730"
+echo "Done. Start with: npm --prefix ui exec -- tauri dev"

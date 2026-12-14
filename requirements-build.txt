@@ -1,0 +1,3 @@
+# The engine build: the app plus PyInstaller, whose bootloader ships inside the engine binary.
+-r requirements.txt
+pyinstaller==6.22.3

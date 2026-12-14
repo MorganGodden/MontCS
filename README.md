@@ -4,17 +4,19 @@ Turns your CS2 matches into vertical videos of at least a minute, cut to the bea
 
 ## Set up (Linux, native CS2)
 
-Needs Steam with CS2 installed, Node 20+, Python 3.12+ and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
+Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
 
 ```sh
 git clone https://github.com/MorganGodden/MontCS && cd MontCS
 ./setup.sh                  # Python packages, CS Demo Manager and ffmpeg (in vendor/), the page; run again any time
-.venv/bin/python app.py     # then open http://127.0.0.1:5730
+npm --prefix ui exec -- tauri dev   # the MontCS window; the page reloads on every change
 ```
 
-Your Steam account is read from the local Steam install; nothing needs configuring. Everything the app makes (demos, clips, songs, videos) goes in `data/`.
+Your Steam account is read from the local Steam install; nothing needs configuring. Everything the app makes (demos, clips, songs, videos) goes in `data/`; installed copies use `~/.local/share/app.montcs.desktop/library` instead.
 
-To work on the page, keep `app.py` running and use `cd ui && npm run dev`: it reloads on every change and sends the API calls to `app.py`. After changing it, `cd ui && npm run build` updates what `app.py` serves.
+The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Closing the window closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops.
+
+To make the installers (AppImage, deb): `./scripts/build-engine.sh` freezes the engine with PyInstaller from the hash-locked `requirements.lock` (made by `scripts/lock.py` from `requirements-build.txt`) into `src-tauri/engine/`, then `NO_STRIP=true npm --prefix ui exec -- tauri build` (the AppImage tool's own `strip` is too old for current distros; Cargo strips the binary already). Pushing a `v*` tag does the same on GitHub Actions (`.github/workflows/release.yml`).
 
 ## Run
 
@@ -65,4 +67,4 @@ The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay)
 
 ## Code
 
-`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the server, `ui/` the page (Nuxt). Tests: `.venv/bin/python test_edit.py`. Licences of everything shipped: `.venv/bin/python scripts/notices.py` writes `THIRD_PARTY_NOTICES.txt`.
+`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the engine, `ui/` the page (Nuxt), `src-tauri/` the window. Tests: `.venv/bin/python test_edit.py`. Licences of everything shipped: `.venv/bin/python scripts/notices.py` writes `THIRD_PARTY_NOTICES.txt`.

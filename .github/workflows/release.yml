@@ -1,0 +1,49 @@
+# Builds the Linux installers (AppImage, deb) when a v* tag is pushed, or by hand from the Actions tab.
+# Ubuntu 22.04: both PyInstaller and Tauri bind to the build machine's glibc, so the oldest supported one runs everywhere.
+# The tests need an NVIDIA GPU (NVENC), which hosted runners lack: run them locally before tagging.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"  # requirements.lock holds cp314 wheels
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
+      - name: CS Demo Manager, ffmpeg and the page (pinned and hash-checked)
+        run: ./setup.sh
+      - name: Engine
+        run: ./scripts/build-engine.sh
+      - name: Installers
+        run: npm --prefix ui exec -- tauri build
+        env:
+          NO_STRIP: "true"  # linuxdeploy's strip breaks on newer libraries; cargo strips the binary itself
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montcs-linux
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+          retention-days: 14
