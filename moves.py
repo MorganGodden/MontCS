@@ -1,8 +1,8 @@
 """Transitions made from what happens in the clips.
 
 study() collects what a recorded clip offers: where the victim is on screen, real flicks, the scope, the muzzle flash.
-options() says which transitions fit two clips, frames() works out their geometry once for the export and the preview,
-and blend() draws them. The preview has its own blend() in ui/app/utils/preview.js.
+The server decides which transitions fit two clips and works out their geometry (the plan's "steps"); blend() draws
+them here. The preview has its own blend() in ui/app/utils/preview.js.
 """
 import json
 from functools import lru_cache
@@ -22,13 +22,10 @@ LENS = 432  # radius of the scope picture
 SPREAD = 32  # the outline picture runs from black to white over this many pixels
 
 VERSION = 2  # of what study() writes: raise it when that changes, and every clip is looked at again
-# These start on a kill and end one beat (or half a beat) later:
-ON_KILL = ("gun", "portal", "scope", "dive", "burn")
 MOVES = {"scope": "Through the scope", "portal": "Victim portal", "dive": "Target dive", "radar": "Map flight",
          "flick": "Flick-through", "gun": "Gun stays", "burn": "Muzzle burn"}
 DIVE_IN = 0.7  # seconds before the first kill at which a dive comes out of the victim
 HOLD = ("gun", "portal", "scope", "burn")  # the old clip stands still from the kill on
-LENGTH = {"flick": 16, "radar": 80}  # frames, the others follow the beat. The flight is shorter when a kill is near.
 # Where a rifle in hand can be at 1080p, and three points on it: the gun twice and the hand.
 # shortcut: fits this machine's viewmodel settings, other ones need other numbers
 GUN_AREA = np.array([(900, 1080), (1060, 560), (1300, 540), (1600, 640), (1870, 900), (1870, 1080)])
@@ -208,99 +205,10 @@ def study(clip, states, player, out):
 
 # --- Choosing -------------------------------------------------------------
 
-def view(clip, t):
-    """The player's x, y, eye height, yaw and pitch at a moment of the recording."""
-    track = np.array(clip["offers"]["view"])
-    i = int(np.clip(np.searchsorted(track[:, 0], t) - 1, 0, len(track) - 2))
-    k = np.clip((t - track[i, 0]) / (track[i + 1, 0] - track[i, 0]), 0, 1)
-    step = track[i + 1, 1:] - track[i, 1:]
-    step[3] = (step[3] + 180) % 360 - 180
-    return track[i, 1:] + step * k
-
-
-def options(a, b, preset):
-    """The transitions that fit the cut between two clips."""
-    x, y = a.get("offers"), b.get("offers")
-    if not x or not y:
-        return []
-    far = 0
-    if a["map"] == b["map"] and a["map"] in flight.RADARS and min(len(x["view"]), len(y["view"])) > 1:
-        far = np.hypot(*(view(a, 99) - view(b, 0))[:2])
-    fits = {"scope": x["scoped"], "portal": x["outline"], "dive": x["outline"] and y["ahead"], "radar": far > 500,
-            "flick": x["leave"], "gun": x["cutout"] and x["gun"] == y["held"], "burn": x["flash"]}
-    # without speed changes the cut cannot be put on a kill or a flick
-    return [k for k in MOVES if k in preset["moves"] and fits[k] and (preset["speed"] or k == "radar")]
-
-
-def entry(kind, a, b):
-    """The moment the second clip should start at, in seconds before its first kill. None leaves it open."""
-    kill = csdm.seconds(b, b["kills"][0])
-    if kind == "flick" and b["offers"]["enter"] and b["offers"]["enter"][1] * a["offers"]["leave"][1] > 0:
-        return kill - b["offers"]["enter"][0]
-    return DIVE_IN if kind == "dive" else None
-
 
 # --- Geometry -------------------------------------------------------------
 
 ease = lambda x: np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
-
-
-def zoomed(at, scale, to=CENTRE):
-    """Matrix from output to source pixels that shows the point `at` at `to`, this much larger."""
-    return np.array([[1 / scale, 0, at[0] - to[0] / scale], [0, 1 / scale, at[1] - to[1] / scale], [0, 0, 1]])
-
-
-def turned(amount):
-    """Matrix for a camera turned left: partly a real turn, which keeps the perspective, then a slide."""
-    a, lens = np.radians(-30 * amount), np.array([[FOCAL, 0, W / 2], [0, FOCAL, H / 2], [0, 0, 1]])
-    turn = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
-    return lens @ turn @ np.linalg.inv(lens) @ np.array([[1, 0, -1.1 * W * amount], [0, 1, 0], [0, 0, 1]])
-
-
-def frames(kind, n, a, b, at_a, at_b, flash):
-    """What blend() needs for each of the n frames, and for the moment after the last one.
-
-    at_a, at_b: source seconds of both clips at those moments. Each entry has matrices from output to source pixels
-    for the clips (a, b) and the mask or radar picture (m), and some numbers (v): four, or sixteen for the flight.
-    """
-    x, y, still, result = a["offers"], b["offers"], np.eye(3), []
-
-    def follow(track, t):
-        track = np.array(track)
-        return np.array([np.interp(t, track[:, 0], track[:, i]) for i in (1, 2)]), float(np.interp(t, track[:, 0], track[:, 3]))
-
-    for k in range(n + 1):
-        p, q = k / n, 1 - abs(2 * k / n - 1)  # q goes from 0 to 1 in the middle and back
-        ma, mb, mm, v = still, still, still, [0, 0, 0, 0]
-        if kind == "dive":
-            deepest = lambda tall: np.clip(1500 / tall, 3, 12)
-            (pa, ta), (pb, tb) = follow(x["last"], at_a[k]), follow(y["first"], at_b[k])
-            ma, mb = (zoomed(c, deepest(t) ** (q * q), c + (CENTRE - c) * ease(q)) for c, t in ((pa, ta), (pb, tb)))
-        elif kind == "flick":
-            amount = np.sign(x["leave"][1]) * q ** 2.2
-            ma, mb = turned(amount), turned(-amount)
-        elif kind == "gun":  # the old world slides away, the new one already holds the same gun
-            side = np.sign(x["leave"][1]) if x["leave"] else 1
-            ma = np.array([[1, 0, -1.15 * W * side * ease(p / 0.95) ** 1.5], [0, 1, 0], [0, 0, 1]])
-            mb, v = zoomed(CENTRE, 1.12 - 0.12 * ease(p)), [side, ease((p - 0.6) / 0.4), 0, 0]
-        elif kind == "portal":
-            cx, cy, radius = x["outline"]
-            zoom = 1 + (1250 / radius - 1) * p ** 2.6  # in the end the widest part covers the whole picture
-            c = np.array([cx, cy]); to = c + (CENTRE - c) * ease(p)
-            mm, ma, mb = zoomed(c, zoom, to), zoomed(c, min(1 + (zoom - 1) / 2, 12), to), zoomed(CENTRE, 1.6 - 0.6 * ease(p))
-            v = [zoom, ease(p / 0.12), 0, 0]
-        elif kind == "scope":
-            # step back from the lens, then go through it
-            radius = LENS + (250 - LENS) * ease(p / 0.4) + 900 * ease((p - 0.4) / 0.6) ** 1.5
-            ma, mb = zoomed(CENTRE, radius / LENS), zoomed(CENTRE, np.clip(radius / 500, 0.55, 1))
-            v = [radius, ease((p - 0.05) / 0.25), 0.5 * flash * max(0, 1 - abs(p - 0.15) / 0.15), 0]
-        elif kind == "radar":
-            start, end, name = view(a, at_a[k]), view(b, at_b[k]), a["map"]
-            mm, place = flight.camera(name, p, start, end)
-            v = [*place, flight.RADARS[name][2], *flight.spot(name, *start[:2]), *flight.spot(name, *end[:2]),
-                 *(0.6 * np.array([0.86, 0.85, 0.82]) + 0.4 * mix(np.array(x["tone"]), np.array(y["tone"]), ease(p))), ease((p - 0.2) / 0.62), *flight.wave(p), 0, 0]
-        result.append({"a": ma, "b": mb, "m": mm, "v": v})
-    return [{k: [float(f"{i:.7g}") for i in np.ravel(m)] for k, m in r.items()} for r in result]
 
 
 # --- Drawing --------------------------------------------------------------

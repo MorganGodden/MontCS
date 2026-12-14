@@ -39,6 +39,7 @@ import edit  # noqa: E402
 import flight  # noqa: E402
 import guncam  # noqa: E402
 import moves  # noqa: E402
+import remote  # noqa: E402
 
 PORT = None  # set at start-up
 TOKEN = secrets.token_urlsafe(32)
@@ -188,6 +189,7 @@ def read_beats(path):
     return edit.analyse_music(path)
 
 
+PLAN_FIELDS = ("id", "score", "order", "start", "end", "kills", "reused", "map", "offers")  # what the planner reads
 ORDINARY_NAMES = {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White flash", "slide": "Slide", "rise": "Slide up",
                   "zoom": "Zoom", "blur": "Blur"}
 
@@ -196,6 +198,8 @@ ORDINARY_NAMES = {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White fla
 def choose(body):
     """Turn the person's choices into one video. Anything they left open (None) is decided here."""
     off, style, song, drop = body.get("off") or [], body.get("style"), body.get("song"), body.get("drop")
+    if drop is not None and not isinstance(drop, int):
+        raise ValueError("The drop has to be the start of a bar")
     timing = body.get("timing")
     if style not in (None, *edit.PRESETS) or timing not in (None, *edit.TIMINGS) or not set(off) <= {*edit.EFFECTS, *moves.MOVES}:
         raise ValueError("Unknown style, timing or effect")
@@ -213,27 +217,17 @@ def choose(body):
                                              (c["shape"] == "pov" or c.get("angle") in guncam.ANGLES) for c in cams.values()):
         raise ValueError("Unknown camera")
     usable = [c for c in library() if not c["used"] and c["id"] not in left_out | unplayable]
-    best = None
-    for song_id in [song] if song else sorted(all_songs, key=lambda s: all_songs[s]["uses"]):
-        music = read_beats(find_song(song_id))
-        if drop is not None and drop not in music["bars"]:
-            raise ValueError("The drop has to be the start of a bar")
-        for style_name in [style] if style else edit.PRESETS:
-            preset = {**edit.preset_without(style_name, off, timing), "cuts": cuts, "cams": cams}
-            line = edit.draft(usable, music, preset, drop, body.get("order"))
-            option = {"song": song_id, "style": style_name, "music": music, "line": line,
-                      "seconds": line["seconds"] if line else 0}
-            if best is None or option["seconds"] > best["seconds"]:
-                best = option
-            if option["seconds"] >= edit.MIN_SECONDS:
-                break
-        if best["seconds"] >= edit.MIN_SECONDS:
-            break
+    # The planner is on the server: it gets what it reads of each clip (no files), the songs' beats and the choices.
+    best = remote.plan({
+        "choice": {"song": song, "style": style, "timing": timing, "off": off, "drop": drop, "order": body.get("order"),
+                   "cuts": cuts, "cams": cams},
+        "clips": [{k: c[k] for k in PLAN_FIELDS} for c in usable],
+        "songs": [{"id": s, "uses": all_songs[s]["uses"], "music": {k: read_beats(find_song(s))[k] for k in ("beats", "bars", "drop")}}
+                  for s in ([song] if song else all_songs)]})
     best["usable"] = {c["id"]: c for c in usable}
     # one per shot: a replay is its clip again, with the camera it is filmed from
     best["clips"] = [{**best["usable"][s["parent"] or s["id"]], "camera": s["camera"], "parent": s["parent"]}
                      for s in best["line"]["shots"]] if best["line"] else []
-    best["preset"] = {**edit.preset_without(best["style"], off, timing), "cuts": cuts, "cams": cams}
     best["problem"] = problem(body, best, usable, all_songs)
     return best
 
@@ -322,9 +316,22 @@ def state():
                 "ready": (PREVIEW / f"{c['id']}.mp4").exists(), "failed": c["id"] in unplayable} for c in library()]
     return jsonify(clips=clips, matches=[{k: m[k] for k in ("id", "map", "date")} for m in matches()], songs=songs(),
                    videos=videos(), jobs=[job_view(j) for j in jobs[-12:]], sizes=SIZES, effects=edit.EFFECTS, moves=moves.MOVES, ordinary=ORDINARY_NAMES,
-                   shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS,
+                   shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS, licensed=remote.licensed(),
                    minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS,
                    styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
+
+
+@app.post("/license")
+def add_license():
+    remote.activate(str(request.get_json().get("key") or ""))
+    remote.answers.clear()
+    return jsonify(ok=True)
+
+
+@app.delete("/license")
+def remove_license():
+    remote.sign_out()
+    return jsonify(ok=True)
 
 
 @app.get("/song/<song>")
@@ -351,9 +358,9 @@ def show_draft():
              | {"curve": edit.curve(s, best["preset"]), "steps": s.get("steps"), "radar": s.get("radar"),
                 "video": stem if (PREVIEW / f"{(stem := footage(c)[1])}.mp4").exists() else c["id"]}
              for s, c in zip(best["line"]["shots"], best["clips"])] if best["line"] else []
-    for before, after, shot in zip(best["clips"], best["clips"][1:], shots[1:]):
-        # what the timeline can offer for the cut into this shot
-        shot.update(kind=edit.kind_of(shot["transition"]), fits=edit.fits(before, after, best["preset"]) + list(edit.ORDINARY))
+    for i, shot in enumerate(shots[1:], 1):
+        # what the timeline can offer for the cut into this shot: the server's transitions from clips, and the ordinary ones
+        shot.update(kind=edit.kind_of(shot["transition"]), fits=best["fits"][i] + list(edit.ORDINARY))
     return jsonify(song=best["song"], style=best["style"], seconds=best["seconds"], problem=best["problem"],
                    shots=shots, spare=[i for i in best["usable"] if i not in {s["id"] for s in shots}],
                    missing=len(missing), record_seconds=30 * len({c["demo"] for c in missing}) + 6 * seconds,

@@ -13,10 +13,11 @@ import numpy as np
 
 import csdm
 import edit
-import flight
 import moves
 
 ME, MATE, FOE = "1", "2", "3"
+# Plans the server's planner made (captured before it moved there): what rendering and the preview are tested with.
+PLANS = json.loads((Path(__file__).parent / "testdata/plans.json").read_text())
 
 
 def kill(tick, rnd=1, killer=ME, victim=FOE, sides=(2, 3), **extra):
@@ -30,10 +31,6 @@ def clip(i, ticks, end=None):
     return {"id": str(i), "score": i, "order": i, "start": ticks[0] - 192, "end": end or ticks[-1] + 128, "kills": ticks}
 
 
-def singles(n):
-    return [clip(i, [1000 + 10 * i]) for i in range(n)]
-
-
 def test_clips():
     clips = csdm.find_clips({"clutches": [], "kills": [
         kill(1000), kill(1100), kill(1100 + 7 * 64),                 # the third is far away, so it is a single
@@ -45,32 +42,6 @@ def test_clips():
     assert [(c["round"], len(c["kills"])) for c in clips] == [(1, 2), (5, 1), (6, 1), (7, 2)]
     assert clips[-1]["end"] == 9598 and clips[0]["victims"] == [FOE, FOE]
     assert [len(b) for b in csdm.batches([{"start": i, "end": i + 640} for i in range(5)], 25)] == [2, 2, 1]
-
-
-def test_timeline():
-    rng = np.random.default_rng(1)
-    for bpm in (70, 100, 128, 174):
-        for preset in (edit.preset_without("velocity", timing=name) for name in edit.TIMINGS):
-            beats = np.cumsum(rng.normal(60 / bpm, 0.004, 900))
-            clips = []
-            for i in range(9):
-                ticks = np.cumsum([10000] + list(rng.integers(3, 384, rng.integers(0, 5)))).tolist()
-                clips.append(clip(i, ticks, ticks[-1] + int(rng.integers(48, 129))))
-            line = edit.plan(clips, {"beats": beats.tolist()}, preset, 200)
-            assert len(line["shots"]) == 9 and sum(s["drop"] for s in line["shots"]) == 1
-            assert line["shots"][0]["transition"] is None and all(s["transition"] for s in line["shots"][1:])
-            for a, b in zip(line["shots"], line["shots"][1:]):
-                assert a["times"][-1] == b["times"][0]
-            for s in line["shots"]:
-                if s["drop"]:
-                    assert s["id"] == "8" and np.isclose(s["times"][1], beats[200])
-                assert s["beats"][-1] % 4 == 0
-                assert np.allclose(edit.remap(s, preset, np.array(s["times"])), s["source"])
-                assert 0 <= s["source"][0] and s["source"][-1] <= s["length"]
-                for when in s["times"][1:-1]:  # on a beat, or exactly between two
-                    assert np.abs(np.concatenate([beats, (beats[1:] + beats[:-1]) / 2]) - when).min() < 1e-6
-                t = np.arange(s["times"][0] - 0.2, s["times"][-1] + 0.2, 1 / 60)
-                assert (np.diff(edit.remap(s, preset, t)) >= -1e-9).all(), "time ran backwards"
 
 
 def test_speeds():
@@ -94,112 +65,6 @@ def test_speeds():
         assert edit.remap({**shot, "source": [0.1, 2, 5, 8.9]}, preset, np.array([5.2]))[0] <= 9 + 1e-6
 
 
-def test_real_time():
-    rng = np.random.default_rng(2)
-    preset = edit.preset_without("velocity", ["speed"])
-    for bpm in (60, 87, 128, 174):
-        beats = np.arange(900) * 60 / bpm
-        clips = [clip(i, [1000, 1000, 1000 + g]) for i, g in enumerate(rng.integers(1, 384, 12).tolist())]
-        line = edit.plan(clips, {"beats": beats.tolist()}, preset, 200)
-        assert any(s["drop"] and np.isclose(s["times"][1], beats[200]) for s in line["shots"])
-        for s in line["shots"]:
-            assert np.abs(beats - s["times"][1]).min() < 1e-6 and np.abs(beats - s["times"][-1]).min() < 1e-6
-            assert (np.diff(s["times"]) > 0).all() and 0 <= s["source"][0] and s["source"][-1] <= s["length"]
-            t = np.arange(s["times"][0], s["times"][-1], 1 / 60)
-            assert np.allclose(np.diff(edit.remap(s, preset, t)) * 60, 1, atol=0.01), "not real time"
-
-
-def test_one_minute_rule():
-    music = {"beats": (np.arange(500) * 0.5).tolist(), "bars": list(range(0, 500, 4)), "drop": 200}
-    preset = edit.preset_without("velocity")
-    few, many = edit.draft(singles(10), music, preset), edit.draft(singles(80), music, preset)
-    assert few["seconds"] < edit.MIN_SECONDS and len(few["shots"]) == 10  # never padded out
-    assert edit.MIN_SECONDS <= many["seconds"] < edit.MIN_SECONDS + 5     # and no more clips than needed
-    assert {int(s["id"]) for s in many["shots"]} == set(range(80 - len(many["shots"]), 80))  # the best ones
-    assert edit.draft([], music, preset) is None
-    # a chosen order is kept, and filled up without moving its last clip
-    order = [str(i) for i in (5, 70, 3, 9)]
-    ids = [s["id"] for s in edit.draft(singles(80), music, preset, order=order)["shots"]]
-    assert ids[:3] == order[:3] and ids[-1] == "9" and len(ids) == len(many["shots"])
-    # a song with too little room never yields a long enough video
-    short = {"beats": music["beats"][:100], "bars": list(range(0, 100, 4)), "drop": 48}
-    assert edit.draft(singles(80), short, preset)["seconds"] < edit.MIN_SECONDS
-
-
-def offers(i):
-    """A clip that offers every transition."""
-    first, last = 2.9, 2.9 + i % 3
-    track = [[t, 960 + 40 * t, 500, 60] for t in np.arange(0, 8, 0.1).tolist()]
-    return {"last": track, "first": track, "ahead": True, "scoped": i % 4 == 0, "leave": [last + 0.9, 500 - 1000 * (i % 2)],
-            "enter": [1.4, 500], "tone": [0.6, 0.6, 0.6],
-            "view": [[t, 300 * (i % 7), 900 * (i % 3), 64, 90, 0] for t in range(9)], "gun": "AK-47", "held": "AK-47",
-            "outline": [900, 500, 30], "flash": True, "cutout": True}
-
-
-def test_moves():
-    """Transitions made from the clips keep every kill on the beat, the video long enough and the footage in range."""
-    clips = [{**clip(i, [1000, 1000 + 64 * (i % 3)] if i % 3 else [1000], 1000 + 64 * (i % 3) + 128), "map": "de_dust2",
-              "offers": offers(i)} for i in range(40)]
-    seen = set()
-    for bpm in (64, 87, 128, 174):
-        beats = np.arange(600) * 60 / bpm
-        music = {"beats": beats.tolist(), "bars": list(range(0, 600, 4)), "drop": 200}
-        for style in edit.PRESETS:
-            for off in ([], ["scope", "portal"], ["speed"], ["transitions"]):
-                preset = edit.preset_without(style, off)
-                line = edit.draft(clips, music, preset)
-                shots, kinds = line["shots"], [s["transition"][0] for s in line["shots"][1:]]
-                ours = [k for k in kinds if k in moves.MOVES]
-                assert line["seconds"] >= edit.MIN_SECONDS and not set(ours) & set(off)
-                assert max([ours.count(k) for k in ours], default=0) <= preset["repeat"] and ours.count("radar") <= 1
-                assert bool(ours) == ("transitions" not in off) and (set(ours) <= {"radar"} or "speed" not in off)
-                seen |= set(ours)
-                assert any(s["drop"] and np.isclose(s["times"][1], beats[200]) for s in shots)
-                for a, b in zip(shots, shots[1:]):
-                    assert a["times"][-1] == b["times"][0]
-                    kind, n = b["transition"]
-                    if kind in moves.ON_KILL:  # starts on the kill
-                        assert abs(edit.transition_start(b) / 60 - a["times"][-2]) < 1 / 60 and 10 <= n <= 30
-                    if kind == "radar":  # both kills stay visible
-                        assert a["times"][-2] * 60 < edit.transition_start(b) and edit.transition_start(b) + n < b["times"][1] * 60
-                    if kind in moves.MOVES:
-                        assert len(b["steps"]) == n + 1 and np.isfinite([v for s in b["steps"] for m in s.values() for v in m]).all()
-                        assert a["times"][0] < edit.transition_start(b) / 60 and edit.transition_start(b) + n < b["times"][-1] * 60
-                for s in shots:
-                    assert (np.diff(s["times"]) > 0).all() and 0 <= s["source"][0] and s["source"][-1] <= s["length"]
-                    if "speed" not in off:
-                        for when in s["times"][1:-1]:
-                            assert np.abs(np.arange(1200) * 30 / bpm - when).min() < 1e-6
-    assert seen == set(moves.MOVES)
-    # too few clips for a minute with cuts on the kills, but enough without
-    for count in range(8, 40):
-        plain = edit.draft(clips[:count], music, edit.preset_without("velocity", moves.ON_KILL))["seconds"]
-        assert (edit.draft(clips[:count], music, edit.preset_without("velocity"))["seconds"] >= 61) >= (plain >= 61)
-
-
-def test_chosen_transitions():
-    """A transition picked on the timeline is used, also when the automatic choice would wait or pick another."""
-    clips = [{**clip(i, [1000, 1000 + 64 * (i % 3)] if i % 3 else [1000], 1000 + 64 * (i % 3) + 128), "map": "de_dust2",
-              "offers": offers(i)} for i in range(40)]
-    music = {"beats": (np.arange(600) * 0.5).tolist(), "bars": list(range(0, 600, 4)), "drop": 200}
-    preset = edit.preset_without("velocity")
-    shots = edit.draft(clips, music, preset)["shots"]
-    order = [s["id"] for s in shots]
-    pairs = [f"{a}>{b}" for a, b in zip(order, order[1:])]
-    for kind in [*edit.ORDINARY, *moves.MOVES]:
-        for n in (0, 4, len(pairs) - 1):
-            got = edit.draft(clips, music, {**preset, "cuts": {pairs[n]: kind}}, order=order)["shots"]
-            ids = [s["id"] for s in got]  # a clip can be added when the video got too short
-            at = ids.index(order[n + 1])
-            assert ids[at - 1] == order[n] and got[0]["id"] == order[0] and ids[-1] == order[-1]
-            # A flick can be too slow or fast to reach the beat from where it is. The timeline then says so.
-            assert edit.kind_of(got[at]["transition"]) == kind or kind == "flick" or kind not in moves.options(
-                next(c for c in clips if c["id"] == order[n]), next(c for c in clips if c["id"] == order[n + 1]), preset), (kind, n)
-    # a hard cut everywhere
-    plain = edit.draft(clips, music, {**preset, "cuts": dict.fromkeys(pairs, "cut")}, order=order)["shots"]
-    assert all(s["transition"] == edit.CUT for s in plain[1:len(order)])
-
-
 def test_blend():
     """Every transition starts as the old picture and ends as the new one."""
     rng = np.random.default_rng(4)
@@ -208,32 +73,14 @@ def test_blend():
     assert np.abs(edit.put_back(raw[0], a).astype(int) - raw[0]).mean() < 1
     mask = np.zeros((edit.H, edit.W), np.uint8)
     mask[470:530, 870:930] = 255
-    one, two = ({**clip(i, [1000]), "map": "de_dust2", "offers": offers(i)} for i in (4, 1))
     for kind in moves.MOVES:
-        n = 40
-        steps = moves.frames(kind, n, one, two, np.full(n + 1, 3.0), np.full(n + 1, 2.0), 0)
+        n, steps = 40, PLANS["blend"][kind]  # as the server works them out (frames()) for two clips
         picture = moves.art(kind, "", "de_dust2") if kind == "radar" else mask
         for k, want in ((0, a), (n - 1, b)):
             got = moves.blend(kind, steps, k, a, b, picture)
             other, middle = b if want is a else a, np.s_[300:780, 720:1200]  # the scope is black around the middle
             away = lambda image: np.abs(got[middle].astype(int) - image[middle]).mean()
             assert got.shape == a.shape and away(want) < 0.6 * away(other), (kind, k)
-
-
-def test_flight():
-    """The flight starts and ends in the player's eyes, and stays over the map in between."""
-    start, end = (-500, 1900, 64, -78, 5), (640, 900, 46, 171, -3)
-    for p, eyes in ((0, start), (1, end)):
-        rays, place = flight.camera("de_dust2", p, *(start, end))
-        middle = np.array(rays) @ [960, 540, 1]
-        yaw, pitch = np.radians(eyes[3:])
-        assert np.allclose(middle / np.linalg.norm(middle), [np.cos(yaw) * np.cos(pitch), -np.sin(yaw) * np.cos(pitch), -np.sin(pitch)])
-        assert np.allclose(place, [*flight.spot("de_dust2", *eyes[:2]), eyes[2] / flight.RADARS["de_dust2"][2]])
-        # a step to the right in the picture is to the right of the player: clockwise seen from above
-        side = np.array(rays) @ [1, 0, 0]
-        assert np.cross(middle, side)[2] > 0  # the radar picture's y axis points down
-    heights = [flight.camera("de_dust2", p, start, end)[1][2] for p in np.linspace(0, 1, 60)]
-    assert max(heights) > 100 and min(heights) > 8
 
 
 def test_on_screen():
@@ -246,15 +93,13 @@ def test_on_screen():
 
 def test_preview_matches_render():
     """The browser reads the speed changes off a curve with one value per frame."""
-    rng, cases = np.random.default_rng(3), []
-    for name in edit.TIMINGS:
-        for off in ([], ["speed"]):
-            preset = edit.preset_without("velocity", off, name)
-            clips = [clip(i, np.cumsum([1000] + rng.integers(20, 380, 3).tolist()).tolist()) for i in range(4)]
-            for s in edit.plan(clips, {"beats": (np.arange(400) * 0.53).tolist()}, preset, 100)["shots"]:
-                t = np.linspace(s["times"][0] - 0.2, s["times"][-1] + 0.2, 60)
-                cases.append({"shot": {"times": s["times"], "curve": edit.curve(s, preset)}, "t": t.tolist(),
-                              "want": edit.remap(s, preset, t).tolist()})
+    cases = []
+    for plan in PLANS["preview"]:
+        preset = edit.preset_without("velocity", plan["off"], plan["timing"])
+        for s in plan["shots"]:
+            t = np.linspace(s["times"][0] - 0.2, s["times"][-1] + 0.2, 60)
+            cases.append({"shot": {"times": s["times"], "curve": edit.curve(s, preset)}, "t": t.tolist(),
+                          "want": edit.remap(s, preset, t).tolist()})
     script = (f"import {{remap}} from {json.dumps(str(Path(__file__).parent / 'ui/app/utils/preview.js'))};"
               "let s = ''; for await (const d of process.stdin) s += d;"
               "console.log(Math.max(...JSON.parse(s).flatMap(c => c.t.map((t, i) => Math.abs(remap(c.shot, t) - c.want[i])))))")
@@ -374,7 +219,7 @@ def test_render():
         song = tmp / "song.m4a"
         subprocess.run([csdm.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "sine=440:d=120", "-c:a", "aac", str(song)],
                        check=True)
-        line = edit.plan(clips, {"beats": (np.arange(220) * 0.53).tolist()}, edit.preset_without("velocity"), 100)
+        line = json.loads(json.dumps(PLANS["render"]))  # the server's plan for these two clips
         for shot, c in zip(line["shots"], clips):
             shot["clip"] = tmp / f"{c['id']}.mp4"
             subprocess.run([csdm.FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=1920x1080:120:d={shot['length'] + 1}",
@@ -386,7 +231,6 @@ def test_render():
                                     "stream=width,height:format=duration", "-of", "csv=p=0", str(video)],
                                    capture_output=True, text=True, check=True).stdout.split()
             assert found[0] == size and abs(float(found[1]) - (line["end"] - line["start"])) < 0.1, found
-
 
 
 def test_engine_guard():
@@ -422,6 +266,74 @@ def test_engine_lifecycle():
         finally:
             engine.kill()
 
+
+def test_remote():
+    """Talking to the server: a token that ran out is renewed, a cancelled license is forgotten, offline is said."""
+    import http.server
+    import threading
+    import remote
+    seen, replies = [], {}
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, self.headers.get("Authorization"), body))
+            status, answer = replies[self.path].pop(0) if isinstance(replies[self.path], list) else replies[self.path]
+            data = json.dumps(answer).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    saved = remote.SERVER, remote.LICENSE, remote.token
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            remote.SERVER, remote.LICENSE, remote.token = f"http://127.0.0.1:{server.server_port}", Path(tmp) / "license.json", None
+            remote.answers.clear()
+            replies["/v1/activate"] = (200, {"token": "t1", "activation": "a1", "expires_in": 60})
+            remote.activate(" MONTCS-KEY ")
+            assert remote.licensed() and oct(remote.LICENSE.stat().st_mode)[-3:] == "600"
+            assert json.loads(remote.LICENSE.read_text()) == {"key": "MONTCS-KEY", "activation": "a1"}
+            # the token ran out: renewed with the key, and the plan asked again
+            replies["/v1/plan"] = [(401, {"detail": "Sign in again"}), (200, {"line": None, "n": 1})]
+            replies["/v1/token"] = (200, {"token": "t2", "activation": "a1", "expires_in": 60})
+            assert remote.plan({"q": 1}) == {"line": None, "n": 1}
+            assert [(path, auth) for path, auth, _ in seen[-3:]] == [("/v1/plan", "Bearer t1"), ("/v1/token", None), ("/v1/plan", "Bearer t2")]
+            asked = len(seen)
+            answer = remote.plan({"q": 1})  # the same question again: answered from memory, and a copy
+            answer["n"] = 2
+            assert len(seen) == asked and remote.plan({"q": 1})["n"] == 1
+            # the license was cancelled: the server's reason is shown, and the key has to be entered again
+            replies["/v1/plan"] = [(403, {"detail": "This license is not active any more."})]
+            try:
+                remote.plan({"q": 2})
+                raise AssertionError("planned without a license")
+            except remote.Refused as error:
+                assert str(error) == "This license is not active any more." and not remote.licensed()
+            try:
+                remote.plan({"q": 3})
+                raise AssertionError("planned without a license")
+            except ValueError as error:
+                assert "license key" in str(error)
+            # no server to reach
+            server.shutdown()
+            server.server_close()
+            remote.token = "t3"
+            try:
+                remote.plan({"q": 4})
+                raise AssertionError("no error offline")
+            except ValueError as error:
+                assert str(error) == remote.OFFLINE
+        finally:
+            remote.SERVER, remote.LICENSE, remote.token = saved
+            remote.answers.clear()
+
 def test_tidy_beats():
     true = 0.31 + np.arange(200) * 60 / 88
     heard = np.delete(np.round(true / 0.02) * 0.02, [50, 51, 120])  # 20 ms steps, three missed beats
@@ -454,13 +366,6 @@ def test_used_clips():
         assert [(c["used"], c["reused"]) for c in app.library()] == [(False, True), (False, False)]
         (app.OUT / "a b.json").write_text(json.dumps({"clips": ["x"], "published": True}))
         assert [(c["used"], c["reused"]) for c in app.library()] == [(True, False), (False, False)]
-    music = {"beats": (np.arange(500) * 0.5).tolist(), "bars": list(range(0, 500, 4)), "drop": 200}
-    best_taken = [{**c, "reused": int(c["id"]) >= 40} for c in singles(80)]
-    picked = [int(s["id"]) for s in edit.draft(best_taken, music, edit.preset_without("velocity"))["shots"]]
-    assert max(picked) < 40  # lower scores, but fresh
-    few_fresh = [{**c, "reused": int(c["id"]) >= 5} for c in singles(80)]
-    picked = [int(s["id"]) for s in edit.draft(few_fresh, music, edit.preset_without("velocity"))["shots"]]
-    assert set(range(5)) < set(picked) and max(picked) == 79
 
 
 def test_guncam():
@@ -490,29 +395,6 @@ def test_guncam():
     shot = {"start": 10, "end": 20}
     assert csdm.clip_path("d", "p", shot) != csdm.clip_path("d", "p", {**shot, "cam": "rifle"})
     assert csdm.clip_path("d", "p", {**shot, "cam": "rifle"}).name == "d_p_10_20_rifle.mp4"
-
-
-def test_cameras_in_plan():
-    music = {"beats": (np.arange(500) * 0.5).tolist(), "bars": list(range(0, 500, 4)), "drop": 200}
-    clips = singles(80)
-    plain = edit.draft(clips, music, edit.preset_without("velocity", ["guncam"]))
-    assert not any(s["camera"] for s in plain["shots"])
-    auto = edit.draft(clips, music, edit.preset_without("velocity"))
-    assert [s["camera"] for s in auto["shots"] if s["drop"]] == [{"shape": "switch", "angle": "rifle"}]
-    # a replay follows its clip, also on the drop, enters with a white flash and does not count towards the minute
-    replay = edit.draft(clips, music, edit.preset_without("cinematic"))
-    i = next(i for i, s in enumerate(replay["shots"]) if s["drop"])
-    after = replay["shots"][i + 1]
-    assert after["parent"] == replay["shots"][i]["id"] and after["id"] == f"{after['parent']}~replay"
-    assert after["camera"] == {"shape": "replay", "angle": "rifle"} and after["transition"] == edit.ORDINARY["white"]
-    assert replay["seconds"] < replay["end"] - replay["start"] and replay["seconds"] >= edit.MIN_SECONDS
-    # chosen by hand: another clip filmed whole, and the drop clip back to first person
-    drop = replay["shots"][i]["id"]
-    other = next(s["id"] for s in replay["shots"] if not s["drop"] and not s["parent"])
-    cams = {drop: {"shape": "pov"}, other: {"shape": "whole", "angle": "orbit"}}
-    hand = edit.draft(clips, music, {**edit.preset_without("cinematic"), "cams": cams})
-    assert {s["id"]: s["camera"] for s in hand["shots"] if s["camera"]} == {other: {"shape": "whole", "angle": "orbit"}}
-    assert not any(s["parent"] for s in hand["shots"])
 
 
 if __name__ == "__main__":

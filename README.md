@@ -16,7 +16,26 @@ Your Steam account is read from the local Steam install; nothing needs configuri
 
 The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Closing the window closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops.
 
-To make the installers (AppImage, deb): `./scripts/build-engine.sh` freezes the engine with PyInstaller from the hash-locked `requirements.lock` (made by `scripts/lock.py` from `requirements-build.txt`) into `src-tauri/engine/`, then `NO_STRIP=true npm --prefix ui exec -- tauri build` (the AppImage tool's own `strip` is too old for current distros; Cargo strips the binary already). Pushing a `v*` tag does the same on GitHub Actions (`.github/workflows/release.yml`).
+### License and server
+
+Videos are planned on the MontCS server (a private repo): the app sends what the planner needs to know about your usable clips (no files) and the beats of your songs, and renders the plan it gets back. `remote.py` is the only part that talks to it. It needs a license key, entered once per PC, and an internet connection to plan. Recording, previews and exports of planned videos are done here.
+
+For development, run a server from its repo (see its README), make yourself a key there with `python -m montcs_server.admin free "me"`, and start the window with `MONTCS_SERVER=http://127.0.0.1:8000 npm --prefix ui exec -- tauri dev`.
+
+### Releases
+
+`./scripts/release.sh` builds the installers (AppImage, deb) as they are released. It freezes the engine with PyInstaller from the hash-locked `requirements.lock` (made by `scripts/lock.py` from `requirements-build.txt`) into `src-tauri/engine/`, then runs `tauri build` with the server's address built in. It needs `MONTCS_SERVER`. Pushing a `v*` tag runs it on GitHub Actions (`.github/workflows/release.yml`), with these repository settings:
+
+- Variables: `MONTCS_SERVER` (e.g. `https://api.example.com`), and `UPDATER_PUBKEY` for auto-updates.
+- Secrets: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+Make the updater key once, yourself, and keep the private half only in those secrets and a password manager: anyone with it can push updates to every copy. Without it, updates for copies already out can never be signed again.
+
+```sh
+npm --prefix ui exec -- tauri signer generate -w ~/montcs-updater.key   # asks for a password; prints the public key
+```
+
+To publish a release, put the AppImage and its `.sig` in the server's `releases/` folder and update its `latest.json` (see the server's README). Copies with the updater offer it on their next start.
 
 ## Run
 

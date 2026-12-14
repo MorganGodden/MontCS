@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { state, draft, songInfo, choice, openStep, connect, refresh, take } = useMontage()
+const { state, draft, songInfo, choice, openStep, connect, offerUpdate, refresh, take, api, act } = useMontage()
 const over = ref(false)  // files are being dragged over the page
 
 const look = computed(() => {
@@ -23,6 +23,12 @@ const panel = computed(() => openStep.value ? panels.value[openStep.value] : und
 const open = computed({ get: () => !!panel.value, set: (v: boolean) => { if (!v) openStep.value = undefined } })
 const word = '-my-1.5 inline-block rounded-sm py-1.5 font-medium text-highlighted underline decoration-dashed decoration-1 decoration-white/35 underline-offset-[.22em] transition-colors hover:decoration-primary hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
 
+const signOut = () => act(async () => {
+  if (!confirm('Sign out of MontCS on this PC? Your clips and videos stay here, and this PC\'s place on your license is freed. Enter your key to sign in again.')) return
+  await api('/license', { method: 'DELETE' })
+  await refresh()
+})
+
 const hasFiles = (e: DragEvent) => e.dataTransfer!.types.includes('Files')
 function dragOver(e: DragEvent) { if (hasFiles(e)) { e.preventDefault(); over.value = true } }
 function dragLeave(e: DragEvent) { if (!e.relatedTarget) over.value = false }
@@ -33,6 +39,7 @@ onMounted(async () => {
   for (const [name, fn] of [['dragover', dragOver], ['dragleave', dragLeave], ['drop', dropFiles]] as const) addEventListener(name, fn as any)
   await connect()
   refresh(); timer = setInterval(refresh, 1000)
+  offerUpdate()
   ;(window as any).montage = useMontage()  // for the browser console
 })
 onUnmounted(() => clearInterval(timer))
@@ -50,12 +57,16 @@ onUnmounted(() => clearInterval(timer))
           <h1 class="flex items-center gap-2 font-mono text-xs font-medium tracking-[.2em] text-muted uppercase">
             <i class="size-2 rounded-full bg-primary" aria-hidden="true" />CS2 montage
           </h1>
-          <UButton v-if="state?.videos.length" variant="outline" size="sm" icon="i-lucide-film" aria-haspopup="dialog" class="min-h-9 font-mono text-xs" @click="openStep = 'finished'">
-            Exports <span class="rounded-sm bg-white/10 px-1.5 text-muted tabular-nums">{{ state.videos.length }}</span>
-          </UButton>
+          <div class="flex items-center gap-2">
+            <UButton v-if="state?.licensed" variant="ghost" size="sm" class="min-h-9 font-mono text-xs text-muted" @click="signOut">Sign out</UButton>
+            <UButton v-if="state?.videos.length" variant="outline" size="sm" icon="i-lucide-film" aria-haspopup="dialog" class="min-h-9 font-mono text-xs" @click="openStep = 'finished'">
+              Exports <span class="rounded-sm bg-white/10 px-1.5 text-muted tabular-nums">{{ state.videos.length }}</span>
+            </UButton>
+          </div>
         </div>
         <NextStep />
-        <div v-if="state && !state.songs.length" class="mt-8 border-t border-default pt-6"><StepSong /></div>
+        <div v-if="state && !state.licensed" class="mt-8 border-t border-default pt-6"><LicenseKey /></div>
+        <div v-else-if="state && !state.songs.length" class="mt-8 border-t border-default pt-6"><StepSong /></div>
         <p v-else-if="state" class="mt-8 max-w-[40ch] border-t border-default pt-6 text-xl leading-[1.6] tracking-tight text-pretty text-dimmed max-md:text-lg">
           <template v-if="draft?.shots.length">
             A <span class="font-medium text-highlighted tabular-nums">{{ clock(draft.seconds) }}</span>{{ ' ' }}

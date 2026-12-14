@@ -34,16 +34,19 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
       - name: CS Demo Manager, ffmpeg and the page (pinned and hash-checked)
         run: ./setup.sh
-      - name: Engine
-        run: ./scripts/build-engine.sh
-      - name: Installers
-        run: npm --prefix ui exec -- tauri build
+      - name: Engine and installers
+        run: ./scripts/release.sh
         env:
-          NO_STRIP: "true"  # linuxdeploy's strip breaks on newer libraries; cargo strips the binary itself
+          # Repository variables and secrets: see "Releases" in the README.
+          MONTCS_SERVER: ${{ vars.MONTCS_SERVER }}
+          UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: montcs-linux
           path: |
             src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
             src-tauri/target/release/bundle/deb/*.deb
           retention-days: 14

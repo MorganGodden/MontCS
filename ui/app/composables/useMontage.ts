@@ -1,6 +1,8 @@
 // Everything the page knows: what the engine (app.py) reports, the planned video, and what the person decided.
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { relaunch } from '@tauri-apps/plugin-process'
+import { check } from '@tauri-apps/plugin-updater'
 import type { Preview } from '~/utils/preview'
 
 const state = shallowRef<any>(null)
@@ -44,6 +46,20 @@ async function connect() {
   await listen('engine-exit', () => { stopped.value = 'Its engine stopped. Your videos and clips are safe.'; state.value = null })
   try { setEngine(await invoke('engine')) } catch (e: any) { stopped.value = String(e) }
 }
+/** Offers a newer MontCS when there is one. Only release builds have the updater; elsewhere check() fails quietly. */
+async function offerUpdate() {
+  const update = await check().catch(() => null)
+  if (!update) return
+  toast?.add({
+    title: `MontCS ${update.version} is ready to install`, description: update.body, duration: 0,
+    actions: [{ label: 'Install and restart', onClick: () => act(async () => {
+      // a restart in the middle of a recording would leave CS2's settings changed until it finishes
+      if (state.value?.jobs.some((j: any) => j.state === 'running')) throw new Error('Wait until the current job is done, then install the update.')
+      await update.downloadAndInstall()
+      await relaunch()
+    }) }],
+  })
+}
 async function act(fn: () => unknown) {
   try { await fn() } catch (e: any) { toast?.add({ title: e.message, color: 'error', duration: 12000 }) }
 }
@@ -55,7 +71,7 @@ async function refresh() {
   polling = true
   try {
     state.value = await api('/state')
-    const s = state.value, now = JSON.stringify([s.clips, s.songs, s.videos, s.matches])
+    const s = state.value, now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed])  // what a new plan needs
     const names = s.videos.map((v: any) => v.name)
     if (videoNames && names.some((n: string) => !videoNames!.includes(n))) {
       Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {} })  // the next video starts fresh
@@ -154,7 +170,7 @@ function finishDownloads() {
 export function useMontage() {
   toast ??= useToast()
   return {
-    state, draft, problem, stopped, connect, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
+    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
     move, leaveOut, addSpare, setCut, setCam, moveDrop, take, download,
   }

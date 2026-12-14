@@ -39,6 +39,10 @@ fn start_engine(app: &AppHandle) -> Result<Child, String> {
         let root = PathBuf::from(std::env::var("APPDIR").unwrap_or_else(|_| "/".into()));
         Command::new(root.join("usr/share/montcs/engine/montcs-engine"))
     };
+    // The server's address is baked in by the release build (CI sets MONTCS_SERVER); in development it comes from the shell.
+    if let Some(server) = option_env!("MONTCS_SERVER") {
+        command.env("MONTCS_SERVER", server);
+    }
     command
         .env("MONTCS_DATA", data_dir(app)?)
         .stdin(Stdio::piped())
@@ -128,6 +132,10 @@ fn main() {
         .manage(Engine::default())
         .invoke_handler(tauri::generate_handler![engine, save_video])
         .setup(|app| {
+            // Only builds given the signing key's public half and the update address (by CI, through --config) update.
+            if app.config().plugins.0.contains_key("updater") {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let handle = app.handle().clone();
             let child = start_engine(&handle)?;
             watch_engine(handle, child);

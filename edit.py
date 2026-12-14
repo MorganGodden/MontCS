@@ -1,7 +1,8 @@
-"""Beat detection, timeline planning and rendering."""
+"""Beat detection, the looks, and rendering the plan the server makes (remote.py). remap(), speeds() and
+transition_start() are also in the server's planner: keep both the same."""
 import json
 import subprocess
-from collections import Counter, deque
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -12,8 +13,6 @@ import csdm
 import moves
 
 W, H, OUT_FPS, SRC_FPS, TICK, SR = 1920, 1080, 60, 120, 64, 48000
-BAR = 4
-HANDLE = 0.35  # seconds of source kept spare at each clip end for transitions
 OVERRUN = 0.25  # half of the longest transition: how far a clip plays past its cuts
 STEP = 1 / 240  # seconds between the points where the speed is worked out
 
@@ -73,7 +72,6 @@ EFFECTS = {"speed": "Speed changes", "shutter": "Motion blur", "zoom": "Zoom on 
            "killfeed": "Killfeed on vertical", "guncam": "Gun cam on the drop"}
 # How a clip can use a free camera (guncam.py). A preset's "guncam" is what the drop clip gets, as (shape, angle).
 SHAPES = {"pov": "First person", "whole": "Gun cam", "switch": "Gun cam from the kill", "replay": "Replay after"}
-REPLAY_AFTER = 1.0  # seconds of a replay after its kill
 CUT = ("fade", 2)
 # The ordinary transitions, by the name the timeline offers them under: ffmpeg's xfade name and frames.
 ORDINARY = {"cut": CUT, "dissolve": ("fade", 24), "white": ("fadewhite", 10), "slide": ("smoothleft", 16),
@@ -154,254 +152,11 @@ def analyse_music(path):
 
 # --- Planning ------------------------------------------------------------
 
-def gap_beats(seconds, beat, preset):
-    """How many beats the footage between two kills gets, or None if it is too short to slow down that far."""
-    fits = [n for n in (1, 2, 3, 4, 5, 6, 7, 8, 12, 16) if preset["min"] <= seconds / (n * beat) <= preset["max"]]
-    if not fits:
-        half = seconds / (0.5 * beat)
-        return 0.5 if preset["min"] <= half <= preset["max"] else None
-    return min(fits, key=lambda n: abs(np.log(seconds / (n * beat) / preset["speed"])))
-
-
-def plan_shot(shot, beat, preset, on_drop=False, phase=0, enter=None, leave=None):
-    """Beat offsets and source seconds of the cut, each kill and the next cut. The next cut starts a bar.
-
-    phase: beats since the last bar started. enter: seconds before the first kill to start at, if that fits.
-    leave: where to cut to the next clip, if not at the start of a bar: "kill" for right after the last kill, or a
-    moment in seconds after it. Returns None if it cannot leave like that.
-    """
-    kills = [csdm.seconds(shot, t) for t in shot["kills"]]
-    length = (shot["end"] - shot["start"]) / TICK
-    if not preset["speed"]:
-        return plan_real_time(kills, length, beat, BAR if on_drop else preset["lead"])
-    pinned, offsets = [kills[0]], [0]
-    for k in kills[1:]:
-        n = gap_beats(k - pinned[-1], beat, preset)
-        if n:  # otherwise the kill is too close to the last one to get its own beat
-            pinned.append(k)
-            offsets.append(offsets[-1] + n)
-
-    max_lead, max_tail = kills[0] - HANDLE, max(length - kills[-1] - HANDLE, 0.1)
-    tail_from = pinned[-1]
-    max_tail += kills[-1] - tail_from
-    steady = lambda source, n: 0.5 <= source / (n * beat) <= 2.5
-    if on_drop:
-        lead = -phase % BAR
-        lead += BAR * (lead < 1.5)
-    else:
-        lead = preset["lead"] - phase % 1  # the kill is on a beat, even when the cut is not
-    if enter and not on_drop:
-        lead = min((lead + n for n in (-1, 0, 1, 2) if lead + n >= 1.5),
-                   key=lambda n: abs(np.log(enter / (n * beat) / preset["lead_speed"])))
-    enter = enter if enter and enter <= max_lead and steady(enter, lead) else None
-    tail = -(phase + lead + offsets[-1]) % BAR or BAR
-    while not on_drop and not enter and not leave and tail > 1 and tail * beat * preset["min"] > max_tail:
-        lead, tail = lead + 1, tail - 1  # not enough footage after the kill, show more before it
-    lead_src = enter or min(max_lead, lead * beat * preset["lead_speed"])
-    tail_src = min(max_tail, max(tail * beat * 0.9, kills[-1] - tail_from + 0.2))
-    if leave and tail_from != kills[-1]:
-        return None
-    if leave == "kill":  # the transition runs from the kill to the next beat, or half of that in slow songs
-        tail = 0.5 if beat <= 0.5 else 0.25
-        tail_src = tail * beat * preset["kill"]
-    elif leave:
-        tail = next((n for n in (tail, tail + BAR) if steady(leave, n)), None)
-        tail_src = leave
-        if not tail:
-            return None
-    beats = [0] + [lead + o for o in offsets] + [lead + offsets[-1] + tail]
-    source = [kills[0] - lead_src, *pinned, tail_from + tail_src]
-    return {"beats": beats, "source": source, "kills": kills}
-
-
-def plan_real_time(kills, length, beat, want_lead):
-    """Like plan_shot at normal speed: both cuts and the first kill are on a beat, later kills fall where they fall."""
-    first, before = kills[0], kills[0] - HANDLE
-    after, needed = length - first - HANDLE, kills[-1] - first + 0.2
-    fits = [(total % BAR != 0, total % 2 != 0, abs(lead - want_lead), total, lead)
-            for lead in range(1, int(before / beat) + 1)
-            for total in range(lead + 1, lead + int(after / beat) + 1) if (total - lead) * beat >= needed]
-    if fits:
-        *_, total, lead = min(fits)
-    else:  # shortcut: too little footage for whole beats (the player died right away), so this clip's end runs slower
-        lead = max(min(int(before / beat), want_lead), 1)
-        total = lead + int(np.ceil(needed / beat))
-    pinned = [first]
-    for k in kills[1:]:
-        if k - pinned[-1] > 0.1:
-            pinned.append(k)
-    return {"beats": [0] + [lead + (k - first) / beat for k in pinned] + [total], "kills": kills,
-            "source": [max(first - lead * beat, 0), *pinned, first + min((total - lead) * beat, after)]}
-
-
-def fits(a, b, preset):
-    """The transitions from clips (moves.py) that fit between two clips. They read the first-person picture, so none
-    leave a clip that ends on a free camera, or enter one that starts on it."""
-    if a.get("camera") or (b.get("camera") or {}).get("shape") in ("whole", "replay"):
-        return []
-    return moves.options(a, b, preset)
-
-
-def with_cameras(order, best, preset):
-    """The clips with their free camera, if any, as clip["camera"] = {"shape", "angle"}, and a replay after each clip
-    that has one. preset["cams"] holds what was chosen by hand, by clip id; otherwise the drop clip gets preset["guncam"]."""
-    out = []
-    for c in order:
-        cam = preset.get("cams", {}).get(c["id"])
-        if cam is None and c["id"] == best["id"] and preset.get("guncam"):
-            cam = dict(zip(("shape", "angle"), preset["guncam"]))
-        if not cam or cam["shape"] == "pov":
-            out.append(c)
-        elif cam["shape"] == "replay":
-            last = c["kills"][-1]
-            out += [c, {**c, "id": f"{c['id']}~replay", "parent": c["id"], "kills": [last],
-                        "end": min(c["end"], last + round(REPLAY_AFTER * TICK)), "score": 0, "camera": cam}]
-        else:
-            out.append({**c, "camera": cam})
-    return out
-
-
-def line_up(order, best, beat, preset):
-    """Plan every clip and the transitions between them, without a place in the song yet."""
-    shots, used, phase, enter, recent, repeat = [], Counter(), 0, None, [], preset["repeat"]
-    fits_ = [fits(a, b, preset) for a, b in zip(order, order[1:])] + [[]]
-    chances = Counter(kind for kinds in fits_ for kind in kinds)
-    for n, (clip, after) in enumerate(zip(order, [*order[1:], None])):
-        # Repeats are spread over the video, and the radar is only flown over once.
-        kinds = [k for k in fits_[n] if k not in recent[-1:] and used[k] < (1 if k == "radar" else repeat)
-                 and used[k] <= repeat * n / len(order)]
-        on_kill = sum(used[k] for k in moves.ON_KILL)
-        if "kill_cuts" in preset and not on_kill < preset["kill_cuts"] * (n + 1) / len(order):
-            kinds = [k for k in kinds if k not in moves.ON_KILL]
-        if len(recent) >= repeat and all(recent[-repeat:]):
-            kinds = []  # an ordinary one now and then, so they stay special
-        wanted = after and preset.get("cuts", {}).get(f"{clip['id']}>{after['id']}", "white" if after.get("parent") else None)
-        if wanted in ORDINARY:
-            kinds = []
-        elif wanted in fits_[n]:
-            kinds = [wanted]  # chosen by hand: it does not have to wait its turn
-        for kind in [*sorted(kinds, key=lambda k: (used[k], chances[k])), None]:
-            leave = "kill" if kind in moves.ON_KILL else None
-            if kind == "flick":
-                leave = clip["offers"]["leave"][0] - csdm.seconds(clip, clip["kills"][-1])
-            shot = plan_shot(clip, beat, preset, clip["id"] == best["id"], phase, enter, leave)
-            if shot:
-                break
-        shots.append({**shot, "leave": kind, "pick": wanted if wanted in ORDINARY else None})
-        used[kind] += 1
-        recent.append(kind)
-        enter = moves.entry(kind, clip, after) if kind else None
-        phase = (phase + shot["beats"][-1]) % BAR
-    return shots
-
-
-def plan(clips, music, preset, drop, keep_order=False, known=None):
-    """Pin every cut and kill to a beat, with the best clip on the drop. Returns None if the song has no room there.
-
-    clips: [{"id", "score", "order", "start", "end", "kills"}]. Without keep_order the second best clip closes
-    and the rest play in the order they happened. known keeps what line_up found, for trying the same clips again.
-    """
-    known = {} if known is None else known
-    beats = music["beats"]
-    beat = float(np.median(np.diff(beats)))
-    ranked = sorted(clips, key=lambda c: -c["score"])
-    best, closer, rest = ranked[0], ranked[1:2], sorted(ranked[2:], key=lambda c: c["order"])
-
-    if keep_order:
-        orders = [clips]
-    else:
-        middle = len(rest) / 2
-        orders = [rest[:k] + [best] + rest[k:] + closer
-                  for k in sorted(range(len(rest) + 1), key=lambda k: abs(k - middle))]
-    for order in orders:
-        order = with_cameras(order, best, preset)
-        ids = tuple(c["id"] for c in order)
-        if ids not in known:
-            known[ids] = line_up(order, best, beat, preset)
-        before = next(i for i, c in enumerate(order) if c["id"] == best["id"])
-        at = drop - known[ids][before]["beats"][1] - sum(s["beats"][-1] for s in known[ids][:before])
-        if at >= 0 and at + sum(s["beats"][-1] for s in known[ids]) < len(beats) - 1:
-            break
-    else:
-        return None
-
-    shots, styles = [], 0
-    for c, p in zip(order, known[ids]):
-        p = dict(p)
-        p["times"] = [float(np.interp(at + b, range(len(beats)), beats)) for b in p["beats"]]
-        at += p["beats"][-1]
-        p.update(id=c["id"], length=(c["end"] - c["start"]) / TICK, drop=c["id"] == best["id"], transition=None,
-                 camera=c.get("camera"), parent=c.get("parent"))
-        if shots and (kind := shots[-1]["leave"]):
-            length = moves.LENGTH.get(kind) or 2 * round((p["times"][0] - shots[-1]["times"][-2]) * OUT_FPS)
-            if kind == "radar":  # neither kill may happen during the flight
-                room = min(p["times"][1] - p["times"][0], shots[-1]["times"][-1] - shots[-1]["times"][-2])
-                length = 2 * max(min(int(room * OUT_FPS) - 2, length // 2), 8)
-            p["transition"] = (kind, length)
-        elif shots and shots[-1]["pick"]:
-            p["transition"] = ORDINARY[shots[-1]["pick"]]
-        elif shots and c["id"] == best["id"]:
-            p["transition"] = preset["drop"]
-        elif shots:
-            p["transition"] = preset["transitions"][styles % len(preset["transitions"])]
-            styles += 1
-        shots.append(p)
-    return {"shots": shots, "start": shots[0]["times"][0], "end": shots[-1]["times"][-1]}
-
 
 def kind_of(transition):
     """The name the timeline shows a planned transition under."""
     name, frames = transition
     return name if name in moves.MOVES else "cut" if frames <= 2 else next(k for k, (n, _) in ORDINARY.items() if n == name)
-
-
-def draft(clips, music, preset, drop=None, order=None):
-    """Choose clips for one video of at least MIN_SECONDS. preset["cuts"] can hold the transitions chosen by hand,
-    as {"first clip id>second clip id": a name from ORDINARY or moves.MOVES}.
-
-    clips is everything that may be used. Without an order the best clips are taken until the video is long enough,
-    and the others are left for the next one. A given order is kept, and only filled up when it is too short.
-    Clips marked "reused" are only taken when the others are not enough.
-    Returns a timeline with "seconds", or None when nothing fits the song.
-    """
-    ranked = sorted(clips, key=lambda c: (c.get("reused", False), -c["score"]))  # fresh clips first
-    chosen = [c for i in order or [] for c in clips if c["id"] == i]
-    spare = [c for c in ranked if c not in chosen]
-    keep = bool(chosen)
-    known = {}
-    bars = [drop] if drop is not None else sorted(music["bars"], key=lambda b: abs(b - music["drop"]))
-    if not chosen and spare:
-        chosen.append(spare.pop(0))
-    line = None
-    while chosen:
-        attempt = next((found for b in bars if (found := plan(chosen, music, preset, b, keep, known))), None)
-        if not attempt:
-            break  # no room for more in this song
-        # replays show footage twice, so they do not count towards the minute
-        replays = sum(s["times"][-1] - s["times"][0] for s in attempt["shots"] if s["parent"])
-        line = {**attempt, "seconds": attempt["end"] - attempt["start"] - replays}
-        if line["seconds"] >= MIN_SECONDS or not spare:
-            break
-        at = len(chosen) - keep  # in a chosen order, the last clip stays last, and two clips joined by hand stay joined
-        while keep and at > 1 and f"{chosen[at - 1]['id']}>{chosen[at]['id']}" in preset.get("cuts", {}):
-            at -= 1
-        chosen.insert(at, spare.pop(0))
-    if line and line["seconds"] < MIN_SECONDS and "kill_cuts" not in preset:
-        # Cutting on the kill makes clips shorter, and a full minute matters more: use as many of them as it allows.
-        count = sum(b["transition"][0] in moves.ON_KILL for b in line["shots"][1:])
-        attempt = lambda limit: draft(clips, music, {**preset, "kill_cuts": limit}, drop, order)
-        if count and (without := attempt(0))["seconds"] >= MIN_SECONDS:
-            return next((found for n in range(count - 1, 0, -1) if (found := attempt(n))["seconds"] >= MIN_SECONDS), without)
-    if line:
-        by_id = {c["id"]: c for c in chosen}
-        for a, b in zip(line["shots"], line["shots"][1:]):
-            kind, n = b["transition"]
-            if kind in moves.MOVES:
-                t = (transition_start(b) + np.arange(n + 1)) / OUT_FPS
-                at = [np.clip(remap(s, preset, t), 0, s["length"]) for s in (a, b)]
-                b["steps"] = moves.frames(kind, n, by_id[a["id"]], by_id[b["id"]], *at, preset["flash"])
-                b["radar"] = by_id[b["id"]]["map"] if kind == "radar" else None
-    return line
 
 
 def transition_start(shot):

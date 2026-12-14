@@ -17,7 +17,6 @@ WALL = 200  # game units: how high all walls are drawn
 REACH = 32  # radar pixels: the furthest distance to a wall that the relief stores
 SUN = np.array([0.52, -0.38, 0.76])  # towards the sun, on the radar picture's axes
 FAR = 6500  # game units: further than anything in view, where the change from footage to model is complete
-PART = 0.24  # this much of the flight is the footage turning into the model, and back
 # Game position of the radar picture's top left corner, and game units per pixel. From CS Demo Manager's map list.
 # shortcut: maps with two floors are left out, they need the floor looked up by height
 RADARS = {
@@ -86,35 +85,6 @@ def relief(name):
             128 + warm, light / typical * 110, 128 + cv2.GaussianBlur(distance, (0, 0), 1) / REACH * 127]), 0, 255).astype(np.uint8))
         Path(f"{path}.part.png").replace(path)
     return path
-
-
-def spot(name, x, y):
-    left, top, scale = RADARS[name]
-    return np.array([(x - left) / scale, (top - y) / scale])
-
-
-def camera(name, p, start, end):
-    """Place and direction at p (0 to 1). start, end: the player's x, y, eye height over the floor, yaw and pitch."""
-    scale = RADARS[name][2]
-    (a, b), way = (spot(name, *e[:2]) for e in (start, end)), None
-    way = b - a
-    far = max(np.linalg.norm(way), 1)
-    top = np.clip(0.42 * far * scale, 650, 1500) / scale
-    up = ease((p - 0.16) / 0.32) * ease((0.86 - p) / 0.32)
-    along = ease((p - 0.2) / 0.62)
-    heading = np.degrees(np.arctan2(-way[1], way[0]))
-    turn = lambda one, two, k: one + ((two - one + 180) % 360 - 180) * k
-    yaw = turn(turn(start[3], heading, ease((p - 0.14) / 0.3)), end[3], ease((p - 0.58) / 0.28))
-    pitch = start[4] * (1 - along) + end[4] * along + (40 - start[4] * (1 - along) - end[4] * along) * up
-    ground = a + way * along - way / far * top * 0.75 * up  # hangs back, so the goal is in view
-    height = (start[2] + (end[2] - start[2]) * along) / scale + top * up
-    y, d = np.radians(yaw), np.radians(pitch)
-    ahead = np.array([np.cos(y) * np.cos(d), -np.sin(y) * np.cos(d), -np.sin(d)])
-    right = np.array([np.sin(y), np.cos(y), 0])
-    below = np.cross(ahead, right)
-    below *= -np.sign(below[2])
-    rays = np.column_stack([right, below, FOCAL * ahead - W / 2 * right - H / 2 * below])  # pixel to direction
-    return rays, [*ground, height]
 
 
 def model(picture, rays, v, columns=(0, W), shrink=1.5):
@@ -213,11 +183,6 @@ def strip(picture, rays, v, left, wide, rows, shrink):
     air = haze + (haze * np.array([0.45, 0.66, 0.92], np.float32) - haze) * np.clip(dz * 1.8 + 0.1, 0, 1)[..., None]  # bluer higher up
     colour = colour * (1 - fog) + air * fog
     return np.clip(colour, 0, 1.6).astype(np.float32), np.where(seen, away, 6000).astype(np.float32)
-
-
-def wave(p):
-    """How far the model has spread from the player, in game units, and how far the new footage has."""
-    return [FAR * np.clip(k, 0, 1) ** 2.2 for k in (p / PART, (p - 1 + PART) / PART)]
 
 
 def smear(colour, away, now, then, left):

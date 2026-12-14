@@ -10,6 +10,12 @@ const next = computed(() => {
   let title, detail = '', part: number | null = null, short = false, busy = false, go: [string, () => void, string?] | null = null
   if (stopped.value) [title, detail, go] = ['MontCS stopped working', stopped.value, ['Restart', relaunch, 'i-lucide-rotate-ccw']]
   else if (!s) [title, detail, busy] = ['Starting MontCS', '', true]
+  else if (!s.licensed) {
+    title = 'Enter your license key'
+    // a reason from the server (cancelled, refunded, signed out elsewhere) is worth showing; the plain request is not
+    const why = problem.value.includes('license') && !problem.value.startsWith('Enter your license key') ? ` ${problem.value}` : ''
+    detail = `It is on the page you bought MontCS on. Videos are planned on the MontCS server, so this needs an internet connection.${why}`
+  }
   else if (job) {
     title = job.label
     detail = job.text || 'Working'
