@@ -1,8 +1,12 @@
 """Run: python test_edit.py"""
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -383,6 +387,40 @@ def test_render():
                                    capture_output=True, text=True, check=True).stdout.split()
             assert found[0] == size and abs(float(found[1]) - (line["end"] - line["start"])) < 0.1, found
 
+
+
+def test_engine_guard():
+    import app
+    client, app.PORT = app.app.test_client(), 5999
+    host = {"Host": "127.0.0.1:5999"}
+    assert client.get(f"/state?t={app.TOKEN}x", headers=host).status_code == 403
+    assert client.get(f"/state?t={app.TOKEN}", headers={"Host": "evil.example:5999"}).status_code == 403
+    refused = client.get("/song/x", headers={**host, "Origin": "tauri://localhost"})
+    assert refused.status_code == 403 and refused.headers["Access-Control-Allow-Origin"] == "tauri://localhost"
+    preflight = client.options("/draft", headers={**host, "Origin": "tauri://localhost"})
+    assert preflight.status_code == 204 and "POST" in preflight.headers["Access-Control-Allow-Methods"]
+    assert "Access-Control-Allow-Origin" not in client.options("/draft", headers={**host, "Origin": "https://evil.example"}).headers
+
+
+def test_engine_lifecycle():
+    """Starts on a free port, prints how to reach it, answers only with its token, stops when stdin closes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = subprocess.Popen([sys.executable, str(Path(__file__).parent / "app.py")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                  env={**os.environ, "MONTCS_DATA": tmp})
+        try:
+            ready = json.loads(engine.stdout.readline())
+            base = f"http://127.0.0.1:{ready['port']}"
+            assert json.load(urllib.request.urlopen(f"{base}/state?t={ready['token']}"))["clips"] == []
+            try:
+                urllib.request.urlopen(f"{base}/state")
+                raise AssertionError("answered without the token")
+            except urllib.error.HTTPError as error:
+                assert error.code == 403
+            engine.stdin.close()
+            assert engine.wait(timeout=15) == 0
+        finally:
+            engine.kill()
 
 def test_tidy_beats():
     true = 0.31 + np.arange(200) * 60 / 88

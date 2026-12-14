@@ -2,7 +2,9 @@
 import csv
 import hashlib
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -11,8 +13,10 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).parent
-DATA = ROOT / "data"
+FROZEN = getattr(sys, "frozen", False)  # the PyInstaller build the app ships
+ROOT = Path(sys.executable).parent if FROZEN else Path(__file__).parent  # where vendor/ is
+DATA = Path(os.environ.get("MONTCS_DATA") or ROOT / "data")  # the shell passes the user's app data folder
+ENGINE = [sys.executable] if FROZEN else [sys.executable, str(ROOT / "app.py")]  # app.py, to run its subcommands
 CSDM = ROOT / "vendor/csdm/csdm"
 ANALYSER = ROOT / "vendor/csdm/resources/static/csda"  # what CS Demo Manager reads demos with
 # The LGPL build setup.sh downloads, so the app never depends on GPL-only parts; PATH's only when it is missing.
@@ -155,7 +159,7 @@ def write_launcher(size=(1920, 1080)):
     game = (f'exec nice -n 10 gamescope --backend headless -w {w} -h {h} -W {w} -H {h} -r 240 -- "{runtime}" "$@"'
             if shutil.which("gamescope") else f'exec "{runtime}" "$@"')
     # csdm has written its actions file by now. Without them the clip records first person, so never stop here.
-    HEADLESS.write_text(f'#!/bin/sh\n"{sys.executable}" "{Path(__file__).resolve()}" inject '
+    HEADLESS.write_text(f'#!/bin/sh\n{shlex.join(ENGINE)} inject '
                         f'>>"{DATA / "inject.log"}" 2>&1\n{game}\n')
     HEADLESS.chmod(0o755)
     _use_headless(True)
@@ -397,5 +401,14 @@ def inject():
     print(f"{path.name}: camera moves for sequences {', '.join(todo['sequences'])} of {len(sequences)}")
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["inject"]:
-    inject()
+
+def lock_data():
+    """Hold DATA/.lock for as long as this process runs; exit if another engine holds it, because a second one
+    would delete the first one's work in progress. Keep the returned file open."""
+    import fcntl  # shortcut: Linux only; Windows needs msvcrt.locking here
+    lock = open(DATA / ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("MontCS is already running")
+    return lock

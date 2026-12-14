@@ -1,10 +1,15 @@
-"""Local web UI. Run: python app.py, then open http://127.0.0.1:5730"""
-import fcntl
+"""The engine behind the MontCS window: a local HTTP API the page talks to. The Tauri shell (src-tauri) starts it.
+
+It answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up:
+{"ready": true, "port": N, "token": T} on stdout. It stops when its stdin closes, that is when the shell is gone.
+Subcommands, for the frozen build where there is no python -m: inject (see csdm.inject), yt-dlp ARGS."""
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import queue
+import secrets
 import shutil
 import signal
 import subprocess
@@ -18,29 +23,41 @@ from functools import lru_cache
 from math import ceil
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
-
 import csdm
-import edit
-import flight
-import guncam
-import moves
 
-PORT = 5730
+if __name__ == "__main__" and sys.argv[1:2] == ["inject"]:  # before the slow imports: CS2 is waiting to start
+    csdm.inject()
+    sys.exit()
+if __name__ == "__main__" and sys.argv[1:2] == ["yt-dlp"]:
+    import yt_dlp
+    yt_dlp.main(sys.argv[2:])
+
+from flask import Flask, abort, jsonify, request, send_from_directory  # noqa: E402
+from werkzeug.serving import make_server  # noqa: E402
+
+import edit  # noqa: E402
+import flight  # noqa: E402
+import guncam  # noqa: E402
+import moves  # noqa: E402
+
+PORT = None  # set at start-up
+TOKEN = secrets.token_urlsafe(32)
+# The shell's page, and in development the Nuxt dev server it shows instead. The token is the real guard.
+ORIGINS = {"tauri://localhost", "http://tauri.localhost", *([] if csdm.FROZEN else ["http://localhost:3000"])}
 DATA = csdm.DATA
 DEMOS, MUSIC, OUT, PREVIEW = DATA / "demos", DATA / "music", DATA / "out", DATA / "preview"
 SIZES = (10, 25, 50, 100)  # MB
 AUDIO_TYPES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac"}
-UI = Path(__file__).parent / "ui/.output/public"  # the page, built by: cd ui && npm run build
 # Song search and links: yt-dlp needs a JavaScript runtime to read YouTube. Without both, only files can be added.
 # shortcut: kept for the Linux release only; needs a legal check and the payment provider's OK before a wider launch.
 JS = next((name for name in ("node", "deno") if shutil.which(name)), None)
 LINKS = bool(JS) and importlib.util.find_spec("yt_dlp") is not None
-YTDLP = [sys.executable, "-m", "yt_dlp", "--js-runtimes", str(JS), "--no-playlist", "--no-progress", "--no-warnings"]
+YTDLP = [*csdm.ENGINE, "yt-dlp", "--js-runtimes", str(JS), "--no-playlist", "--no-progress", "--no-warnings"]
 
 app = Flask(__name__)
 work = queue.Queue()
-jobs = []  # newest last: {"id", "kind", "label", "state": waiting|running|done|failed, "text", "fraction"}
+jobs = []  # the last 50, newest last: {"id", "kind", "label", "state": waiting|running|done|failed, "text", "fraction"}
+job_ids = itertools.count()
 unplayable = set()  # clips CS2 failed to record since the app started
 no_camera = set()  # (clip id, angle) CS2 failed to film from a free camera since the app started
 SWITCH_EARLY = 0.15  # seconds before the last kill a "switch" clip goes from first person to the free camera
@@ -49,8 +66,9 @@ SWITCH_EARLY = 0.15  # seconds before the last kill a "switch" clip goes from fi
 # --- Background work -----------------------------------------------------
 
 def submit(kind, label, task, **extra):
-    job = {"id": len(jobs), "kind": kind, "label": label, "state": "waiting", "text": "", "fraction": None, **extra}
+    job = {"id": next(job_ids), "kind": kind, "label": label, "state": "waiting", "text": "", "fraction": None, **extra}
     jobs.append(job)
+    del jobs[:-50]  # the page shows the last 12; the queue keeps its own reference to a waiting job
     work.put((job, task))
     return job
 
@@ -275,26 +293,26 @@ def to_record(clips):
 
 @app.before_request
 def local_only():
-    # Stops other websites from reaching this server through a domain that points at 127.0.0.1.
-    if request.host not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+    if request.method == "OPTIONS":  # a CORS preflight carries no token; cors() answers it
+        return "", 204
+    # The Host check stops other websites from reaching this through a domain that points at 127.0.0.1;
+    # the token stops everything else on this machine.
+    if request.host != f"127.0.0.1:{PORT}" or not secrets.compare_digest(request.args.get("t", ""), TOKEN):
         abort(403)
+
+
+@app.after_request
+def cors(response):
+    if (origin := request.headers.get("Origin")) in ORIGINS:  # errors too, or the page only sees "Load failed"
+        response.headers.update({"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type",
+                                 "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE"})
+    response.vary.add("Origin")
+    return response
 
 
 @app.errorhandler(ValueError)
 def bad_request(error):
     return jsonify(error=str(error)), 400
-
-
-@app.get("/")
-def index():
-    if not (UI / "index.html").exists():
-        return "Build the page first: cd ui && npm install && npm run build", 503
-    return send_from_directory(UI, "index.html", max_age=0)
-
-
-@app.get("/_nuxt/<path:name>")
-def ui_files(name):
-    return send_from_directory(UI / "_nuxt", name)
 
 
 @app.get("/state")
@@ -676,11 +694,7 @@ def shrink():
 if __name__ == "__main__":
     for folder in ("demos", "analysis", "music", "clips", "out", "preview"):
         (DATA / folder).mkdir(parents=True, exist_ok=True)
-    lock = open(DATA / ".lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:  # a second copy would delete the first one's work in progress
-        sys.exit(f"Already running. Open http://127.0.0.1:{PORT}")
+    lock = csdm.lock_data()
     for leftover in [*DATA.glob("tmp*"), *DEMOS.glob("*.part"), *MUSIC.glob("*.part"), *(DATA / "models").glob("*.part"), *DATA.glob("*/*.copy")]:
         shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
 
@@ -688,10 +702,19 @@ if __name__ == "__main__":
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    PORT = server.server_port
+    print(json.dumps({"ready": True, "port": PORT, "token": TOKEN}), flush=True)
+
+    def lifeline():
+        for _ in sys.stdin:  # shortcut: lines are ignored until the shell has something to send (the account token)
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)  # stdin closed: the shell is gone, even if it was killed
+    threading.Thread(target=lifeline, daemon=True).start()
     thread = threading.Thread(target=worker)
     thread.start()
     try:
-        app.run(host="127.0.0.1", port=PORT, threaded=True)
+        server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
