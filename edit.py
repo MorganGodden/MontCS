@@ -36,20 +36,33 @@ TIMINGS = {
              "burst": 6.0, "at": 0.35, "lead": 2, "lead_speed": 1.7},
 }
 
+
+def grade(contrast, saturation, gamma=1.0):
+    """ffmpeg's eq filter as lutyuv, value for value: eq is GPL-only and the app ships an LGPL ffmpeg.
+    eq works in 12-bit fixed point, and through a float table only when there is a gamma."""
+    def fixed(c):
+        m = int(c * 4096)
+        return f"clip(floor(val*{m}/4096)+{127 - m // 32},0,255)"
+    v = f"({contrast}*(val/255-0.5)+0.5)"
+    y = fixed(contrast) if gamma == 1 else \
+        f"if(lte({v},0),0,if(gte(pow({v},{1 / gamma}),1),255,trunc(256*pow({v},{1 / gamma}))))"
+    return f"lutyuv=y='{y}':u='{fixed(saturation)}':v='{fixed(saturation)}'"
+
+
 PRESETS = {
     "velocity": {
         "timing": "snap", "shutter": 0.7,
         "zoom": 0.09, "flash": 0.22, "shake": 9,
         "transitions": [("smoothleft", 16), ("zoomin", 16), ("fadewhite", 10), ("hblur", 16), ("smoothup", 16)],
         "drop": ("fadewhite", 12), "repeat": 2, "shots": 0.55, "killfeed": 1, "guncam": ("switch", "rifle"),
-        "color": "eq=contrast=1.08:saturation=1.25:gamma=1.06", "sharpen": "unsharp=5:5:0.5",
+        "color": grade(1.08, 1.25, 1.06), "sharpen": "unsharp=5:5:0.5",
         "vignette": "vignette=PI/7"},
     "cinematic": {
         "timing": "glide", "shutter": 0.5,
         "zoom": 0.035, "flash": 0, "shake": 0,
         "transitions": [("fade", 2), ("fade", 2), ("fade", 24)],
         "drop": ("fade", 2), "repeat": 1, "shots": 0.4, "killfeed": 1, "guncam": ("replay", "rifle"),
-        "color": "eq=contrast=1.05:saturation=0.88,colorbalance=bs=0.04:rh=0.03:bh=-0.03",
+        "color": f"{grade(1.05, 0.88)},colorbalance=bs=0.04:rh=0.03:bh=-0.03",
         "sharpen": "unsharp=5:5:0.3", "vignette": "vignette=PI/6"},
 }
 
@@ -92,7 +105,7 @@ def preset_without(name, off=(), timing=None):
 
 def decode(path, rate, channels, start=0.0, duration=None):
     cut = ["-ss", f"{start:.4f}"] + (["-t", f"{duration:.4f}"] if duration else [])
-    raw = subprocess.run(["ffmpeg", "-v", "error", *cut, "-i", str(path), "-vn", "-f", "f32le",
+    raw = subprocess.run([csdm.FFMPEG, "-v", "error", *cut, "-i", str(path), "-vn", "-f", "f32le",
                           "-ac", str(channels), "-ar", str(rate), "-"], capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.float32).reshape(-1, channels)
 
@@ -121,7 +134,7 @@ def analyse_music(path):
     sr = 22050
     y = decode(path, sr, 1)[:, 0]
     duration = len(y) / sr
-    beats, downbeats = Audio2Beats(checkpoint_path="final0", device="cpu", dbn=False)(y.copy(), sr)
+    beats, downbeats = Audio2Beats(checkpoint_path=str(csdm.model("beat_this-final0.ckpt")), device="cpu", dbn=False)(y.copy(), sr)
     if len(beats) < 32 or len(downbeats) < 8:
         raise ValueError("No steady beat was found in this track, or it is too short")
     beats = tidy_beats(beats, duration)
@@ -465,23 +478,33 @@ COLOR = ["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt7
 ENCODE = ["-c:v", "h264_nvenc", "-tune", "hq", "-rc", "vbr", "-b:v", "0", *COLOR]
 
 
-def motion(shot, preset, t0):
-    """Zoom punch, shake and flash after each kill. `on` counts frames from 1, `t` is seconds."""
-    hits = [float(t) - t0 for t in [*shot.get("echo", []), *shot["times"][1:-1]]]
-    pulse = lambda now, rate: "+".join(f"gte({now},{h:.4f})*exp(-{rate}*max({now}-{h:.4f},0))" for h in hits)
-    now = f"((on-1)/{OUT_FPS})"
-    out = []
-    # shaking needs a little zoom, or the picture edge would show
-    zoom = f"(1-1/(1+{max(preset['zoom'], 0.02 if preset['shake'] else 0)}*min(1.3,{pulse(now, 6)})))/2"
-    # the shake fades with the zoom, so it never reaches past the picture edge
-    dx, dy = (f"{preset['shake']}*min(1.3,{pulse(now, 6)})*sin(on*{f})" for f in (2.1, 2.9))
-    corners = ":".join(f"x{i}='W*{'(1-' if i % 2 else '('}{zoom})+{dx}':y{i}='H*{'(1-' if i > 1 else '('}{zoom})+{dy}'"
-                       for i in range(4))
+def motion(raw, shot, preset, t0, k):
+    """Zoom punch, shake and flash after each kill, on frame k (from 0) of a part that starts t0 seconds into the
+    video. Only the game picture moves, not the killfeed strips below it. Done here, not in ffmpeg, because its
+    perspective and eq filters are GPL-only. ui/app/utils/preview.js draws the same from the same numbers."""
+    hits = np.round([float(t) - t0 for t in [*shot.get("echo", []), *shot["times"][1:-1]]], 4)
+    now = k / OUT_FPS
+    pulse = lambda rate: float(np.exp(-rate * (now - hits[hits <= now])).sum())
+    h = len(raw) * 2 // 3 // W
     if preset["zoom"] or preset["shake"]:
-        out.append(f"perspective={corners}:sense=source:interpolation=cubic:eval=frame")
-    if preset["flash"]:
-        out.append(f"eq=brightness='{preset['flash']}*min(1,{pulse('t', 14)})':eval=frame")
-    return ",".join(out) or "null"
+        hit = min(1.3, pulse(6))
+        # shaking needs a little zoom, or the picture edge would show; the shake fades with it, so it never gets there
+        zoom = (1 - 1 / (1 + max(preset["zoom"], 0.02 if preset["shake"] else 0) * hit)) / 2
+        dx, dy = (preset["shake"] * hit * np.sin((k + 1) * f) for f in (2.1, 2.9))
+        if max(W * zoom, abs(dx), abs(dy)) > 0.01:  # less would not move a pixel
+            scale = 1 - 2 * zoom  # of the picture's part that fills the frame: an axis-aligned zoom, plus the shake
+            raw = raw.copy()
+            planes = [(raw[:H * W].reshape(H, W), 1), *((c, 2) for c in raw[h * W:].reshape(2, h // 2, W // 2)[:, :H // 2])]
+            for plane, sub in planes:
+                to = np.float32([[scale, 0, (W * zoom + dx) / sub], [0, scale, (H * zoom + dy) / sub]])
+                plane[:] = cv2.warpAffine(plane, to, plane.shape[::-1], flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+                                          borderMode=cv2.BORDER_REPLICATE)
+    if preset["flash"] and (bright := preset["flash"] * min(1, pulse(14))):
+        raw = raw.copy()
+        luma = raw[:H * W].reshape(H, W)
+        # eq's own rounding: it keeps brightness as a 32-bit float, then works in whole steps of 1/200
+        luma[:] = cv2.add(luma, int(100 * float(np.float32(bright)) + 100) * 511 // 200 - 256)
+    return raw
 
 
 def look(preset):
@@ -549,14 +572,14 @@ def with_killfeed(frame, rows):
                            grey.ravel(), planes[2].ravel(), strips[2].ravel(), grey.ravel()])
 
 
-def picture(shot, preset, t0, vertical):
-    """The filter graph from raw frames to the finished look."""
+def picture(preset, vertical):
+    """The filter graph from raw frames, already moved by motion(), to the finished look."""
     if not vertical:
-        return f"{motion(shot, preset, t0)},{look(preset)}"
+        return look(preset)
     to_vertical = f"crop=608:1080,scale=1080:1920:flags=lanczos,setsar=1,{look(preset)}"
     if not preset["killfeed"]:
-        return f"{motion(shot, preset, t0)},{to_vertical}"
-    return (f"split=3[game][feed][mask];[game]crop={W}:{H}:0:0,{motion(shot, preset, t0)},{to_vertical}[base];"
+        return to_vertical
+    return (f"split=3[game][feed][mask];[game]crop={W}:{H}:0:0,{to_vertical}[base];"
             f"[feed]crop={FEED_WIDTH}:{FEED_H}:{(W - FEED_WIDTH) // 2}:{H}[rows];"
             f"[mask]crop={FEED_WIDTH}:{FEED_H}:{(W - FEED_WIDTH) // 2}:{H + FEED_H},format=gray[alpha];"
             f"[rows][alpha]alphamerge,scale=1080:-2:flags=lanczos[plates];[base][plates]overlay=0:{FEED_Y}")
@@ -568,7 +591,7 @@ def source_frames(shot, preset, first, last):
     src = np.clip(remap(shot, preset, t), 0, shot["length"]) * SRC_FPS
     begin = max(int(src[0]) - 1, 0)
     size = W * H * 3 // 2
-    reader = subprocess.Popen(["ffmpeg", "-v", "error", "-ss", f"{begin / SRC_FPS:.5f}", "-i", str(shot["clip"]),
+    reader = subprocess.Popen([csdm.FFMPEG, "-v", "error", "-ss", f"{begin / SRC_FPS:.5f}", "-i", str(shot["clip"]),
                                "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], stdout=subprocess.PIPE)
     frames, read = deque(), begin  # frames[-1] is source frame read-1
     try:
@@ -626,9 +649,9 @@ def render_shot(shot, preset, first, last, out, vertical, before=None):
         art = moves.art(kind, before["art"], shot["radar"])
         if isinstance(art, str):
             art = cv2.imread(art, cv2.IMREAD_GRAYSCALE)
-    writer = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", *color,
+    writer = subprocess.Popen([csdm.FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", *color,
                                "-s", f"{W}x{H + 2 * FEED_H if feed else H}", "-r", str(OUT_FPS), "-i", "-", "-vf",
-                               picture(shot, preset, first / OUT_FPS, vertical), *ENCODE, "-preset", "p1", "-cq", "14", str(out)],
+                               picture(preset, vertical), *ENCODE, "-preset", "p1", "-cq", "14", str(out)],
                               stdin=subprocess.PIPE)
     rows, old_rows, previous = [], [], None
     try:
@@ -640,7 +663,7 @@ def render_shot(shot, preset, first, last, out, vertical, before=None):
                 mixed = moves.blend(kind, shot["steps"], k, full_colour(previous), full_colour(image), art,
                                     (600, 1320) if vertical else (0, W))  # the vertical crop, and some for zoom and shake
                 image = put_back(previous if k < length / 2 else image, mixed)
-            writer.stdin.write(image)
+            writer.stdin.write(motion(image, shot, preset, first / OUT_FPS, k))
     finally:
         writer.stdin.close()
         failed = writer.wait()
@@ -669,7 +692,7 @@ def mix_audio(timeline, music_path, preset):
 
 def run_ffmpeg(args, seconds, report):
     """Run ffmpeg and report how far it is, from 0 to 1."""
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-progress", "pipe:1", *args], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([csdm.FFMPEG, "-v", "error", "-y", "-progress", "pipe:1", *args], stdout=subprocess.PIPE, text=True)
     for line in p.stdout:
         key, _, value = line.strip().partition("=")
         if key == "out_time_us" and value.isdigit():
@@ -727,11 +750,11 @@ def render(timeline, music_path, preset, formats, work, out, progress=lambda tex
 def make_preview(clip, out):
     """Small copies of a recorded clip for the browser: video with the killfeed strips below, sound and a thumbnail."""
     size = W * H * 3 // 2
-    reader = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(clip), "-vf", "fps=60", "-f", "rawvideo", "-pix_fmt",
+    reader = subprocess.Popen([csdm.FFMPEG, "-v", "error", "-i", str(clip), "-vf", "fps=60", "-f", "rawvideo", "-pix_fmt",
                                "yuv420p", "-"], stdout=subprocess.PIPE)
     small = Path(f"{out}.part.mp4")
     # a keyframe every 10 frames, so the browser can jump around quickly
-    writer = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s",
+    writer = subprocess.Popen([csdm.FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s",
                                f"{W}x{H + 2 * FEED_H}", "-r", "60", "-i", "-", "-vf", "scale=960:-2", *ENCODE,
                                "-preset", "p4", "-cq", "28", "-g", "10", "-bf", "0", "-movflags", "+faststart",
                                str(small)], stdin=subprocess.PIPE)
@@ -741,8 +764,8 @@ def make_preview(clip, out):
     writer.stdin.close()
     if reader.wait() or writer.wait():
         raise RuntimeError("Could not prepare the preview of a clip")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vn", "-c:a", "copy", f"{out}.m4a"], check=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "3", "-i", str(clip), "-frames:v", "1", "-vf",
+    subprocess.run([csdm.FFMPEG, "-v", "error", "-y", "-i", str(clip), "-vn", "-c:a", "copy", f"{out}.m4a"], check=True)
+    subprocess.run([csdm.FFMPEG, "-v", "error", "-y", "-ss", "3", "-i", str(clip), "-frames:v", "1", "-vf",
                     "crop=1080:1080,scale=160:-2", f"{out}.jpg"], check=True)
     small.replace(f"{out}.mp4")  # last, so this file means everything is ready
 
@@ -763,21 +786,19 @@ def fit(megabytes, seconds):
 
 
 def shrink(source, megabytes, work, progress=lambda text, **_: None):
-    """A copy of a montage that is at most this many megabytes (two-pass encode)."""
-    seconds = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+    """A copy of a montage that is at most this many megabytes."""
+    seconds = float(subprocess.run([csdm.FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
                                     str(source)], capture_output=True, text=True, check=True).stdout)
     video, audio, short_side, fps = fit(megabytes, seconds)
     out = work / "small.mp4"
     scale = f"fps={fps},scale='if(gt(iw,ih),-2,{short_side})':'if(gt(iw,ih),{short_side},-2)':flags=lanczos"
-    base = ["-i", str(source), "-vf", scale, "-c:v", "libx264", *COLOR, "-preset", "fast",  # two-pass to an exact size: NVENC has no -pass
-            "-passlogfile", str(work / "pass")]
     for attempt in range(3):
-        rate = ["-b:v", f"{video:.0f}"]
-        if attempt == 0:
-            run_ffmpeg([*base, *rate, "-pass", "1", "-an", "-f", "null", "-"], seconds,
-                       lambda part: progress("Making it smaller", fraction=part / 2))
-        run_ffmpeg([*base, *rate, "-pass", "2", "-c:a", "aac", "-b:a", f"{audio:.0f}", "-movflags", "+faststart",
-                    str(out)], seconds, lambda part: progress("Making it smaller", fraction=0.5 + part / 2))
+        # NVENC looks at each frame twice (multipass) to keep to the average bitrate; this loop catches an overshoot.
+        # Not libx264 two-pass: x264 is GPL-only, and the app ships an LGPL ffmpeg.
+        run_ffmpeg(["-i", str(source), "-vf", scale, "-c:v", "h264_nvenc", "-tune", "hq", "-preset", "p6", "-rc", "vbr",
+                    "-multipass", "fullres", "-b:v", f"{video:.0f}", "-maxrate", f"{video * 1.5:.0f}",
+                    "-bufsize", f"{video * 2:.0f}", *COLOR, "-c:a", "aac", "-b:a", f"{audio:.0f}",
+                    "-movflags", "+faststart", str(out)], seconds, lambda part: progress("Making it smaller", fraction=part))
         size = out.stat().st_size / 1e6
         if size <= megabytes:
             return out

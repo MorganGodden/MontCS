@@ -29,8 +29,10 @@ const add = (url: string) => act(async () => { await api('/music/download', { js
 
 <template>
   <form class="flex flex-wrap gap-2.5" @submit.prevent="search">
-    <UInput v-model="text" icon="i-lucide-search" size="lg" class="flex-[1_1_220px]" aria-label="Song name or link" placeholder="Search, or paste a YouTube or SoundCloud link" />
-    <UButton type="submit" size="lg" color="neutral" variant="solid" :loading="searching">{{ searching ? 'Searching' : 'Find song' }}</UButton>
+    <template v-if="state.links">
+      <UInput v-model="text" icon="i-lucide-search" size="lg" class="flex-[1_1_220px]" aria-label="Song name or link" placeholder="Search, or paste a YouTube or SoundCloud link" />
+      <UButton type="submit" size="lg" color="neutral" variant="solid" :loading="searching">{{ searching ? 'Searching' : 'Find song' }}</UButton>
+    </template>
     <FilePick label="Use a file" accept="audio/*,.opus,.webm" @pick="take" />
   </form>
   <ul v-if="results" class="mt-3">

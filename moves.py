@@ -94,8 +94,11 @@ def facts(clip, states, player):
 
 @lru_cache(maxsize=1)
 def outline_model():
+    import torch
     from torchvision.models import detection  # slow import, only needed for new clips
-    return detection.maskrcnn_resnet50_fpn_v2(weights="DEFAULT").eval()
+    model = detection.maskrcnn_resnet50_fpn_v2(weights=None, weights_backbone=None)
+    model.load_state_dict(torch.load(csdm.model("maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth"), map_location="cpu"))
+    return model.eval()
 
 
 def find_outline(image, x, y, tall):
@@ -130,8 +133,7 @@ def gun_model():
     import torch
     from segment_anything import SamPredictor, sam_model_registry  # slow import, only needed for new clips
     model = sam_model_registry["vit_b"]()
-    model.load_state_dict(torch.hub.load_state_dict_from_url(
-        "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth", map_location="cpu"))
+    model.load_state_dict(torch.load(csdm.model("sam_vit_b_01ec64.pth"), map_location="cpu"))
     return SamPredictor(model.eval())
 
 

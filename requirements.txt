@@ -7,4 +7,12 @@ opencv-python-headless
 segment-anything
 beat-this
 flask
-yt-dlp[default]
+# yt-dlp's default extras without mutagen, which is GPL (it only embeds thumbnails, which this app never does)
+yt-dlp
+yt-dlp-ejs
+brotli
+certifi
+pycryptodomex
+requests
+urllib3
+websockets

@@ -8,3 +8,4 @@ node_modules/
 ui/dist
 spikes/
 *.log
+THIRD_PARTY_NOTICES.txt

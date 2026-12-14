@@ -4,11 +4,11 @@ Turns your CS2 matches into vertical videos of at least a minute, cut to the bea
 
 ## Set up (Linux, native CS2)
 
-Needs Steam with CS2 installed, `ffmpeg`, Node 20+, Python 3.12+ and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
+Needs Steam with CS2 installed, Node 20+, Python 3.12+ and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
 
 ```sh
 git clone https://github.com/MorganGodden/MontCS && cd MontCS
-./setup.sh                  # Python packages, CS Demo Manager (in vendor/csdm), the page; run again any time
+./setup.sh                  # Python packages, CS Demo Manager and ffmpeg (in vendor/), the page; run again any time
 .venv/bin/python app.py     # then open http://127.0.0.1:5730
 ```
 
@@ -33,7 +33,7 @@ To work on the page, keep `app.py` running and use `cd ui && npm run dev`: it re
 After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start right on the kill. Switch any of them off under Look. To change one transition, click its marker between two clips in the timeline, or select the clip after it. "Reset transitions" or "Undo my changes" go back to the automatic choice.
 
 - A video uses each one at most twice (once in Cinematic), with ordinary transitions in between. Cutting on the kill makes clips shorter, so there are fewer of these when your clips only just fill a minute.
-- Looking takes about 15 seconds per clip, once. The first time, it downloads two models (550 MB) to `~/.cache/torch`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
+- Looking takes about 15 seconds per clip, once. The first time, it downloads two models (560 MB) to `data/models`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
 - The gun cutout fits this machine's viewmodel settings (`GUN_AREA` in `moves.py`). Maps with two floors have no map flight.
 
 ## Gun cam
@@ -59,8 +59,10 @@ The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay)
 - CS Demo Manager 3.21.1 overwrites your CS2 video and audio settings. This app backs them up to `data/cfg-backup` and puts them back afterwards. If it was killed while recording, start it again before you play.
 - CS2 updates can break old demos, or CS Demo Manager itself. For the latter, put a newer release in `vendor/csdm`.
 - Matches you removed are not downloaded again. To bring one back, add its demo file. For FACEIT and other sites, download the demo there and add it.
-- The first song you add downloads an 80 MB beat detection model.
+- The first song you add downloads an 80 MB beat detection model to `data/models`. Each model download is checked against its hash (`MODELS` in `csdm.py`).
+- Song search and links need `node` or `deno`. Without one, add songs as files.
+- ffmpeg is an LGPL build (`vendor/ffmpeg`, pinned in `setup.sh`), so nothing may use a GPL-only part of it: no `eq`, `perspective` or `libx264`. `test_edit.py` checks this. The flash, zoom and shake are drawn in Python (`edit.motion`), the colour grade is `lutyuv` (`edit.grade`).
 
 ## Code
 
-`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the server, `ui/` the page (Nuxt). Tests: `.venv/bin/python test_edit.py`
+`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the server, `ui/` the page (Nuxt). Tests: `.venv/bin/python test_edit.py`. Licences of everything shipped: `.venv/bin/python scripts/notices.py` writes `THIRD_PARTY_NOTICES.txt`.

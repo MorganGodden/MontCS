@@ -1,4 +1,5 @@
 """Run: python test_edit.py"""
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -290,9 +291,97 @@ def test_effects():
         for effect in edit.EFFECTS:
             assert effect in preset and not edit.preset_without(name, [effect])[effect] or effect == "transitions"
         plain = edit.preset_without(name, list(edit.EFFECTS))
-        assert edit.picture({"times": [0, 1, 2]}, plain, 0, False) == "null,null" and plain["drop"] == edit.CUT
+        assert edit.picture(plain, False) == "null" and plain["drop"] == edit.CUT
     calm = edit.preset_without("velocity", ["flash"])
     assert "fadewhite" not in [t[0] for t in calm["transitions"] + [calm["drop"]]]
+
+
+def test_ffmpeg_is_lgpl():
+    """The app ships an LGPL ffmpeg, so nothing may need a GPL-only part. ./setup.sh downloads it."""
+    version = subprocess.run([csdm.FFMPEG, "-version"], capture_output=True, text=True, check=True).stdout
+    assert "--enable-gpl" not in version, f"{csdm.FFMPEG} is a GPL build: run ./setup.sh"
+
+
+def test_grade():
+    def eq(values, contrast, gamma=1.0):
+        """What ffmpeg's eq filter does to 8-bit values, as in its C code (checked against eq itself once)."""
+        if gamma == 1:
+            m = int(contrast * 4096)
+            return np.clip((values * m >> 12) + 127 - m // 32, 0, 255)
+        v = contrast * (values / 255 - 0.5) + 0.5
+        return np.where(v <= 0, 0, np.minimum(256 * np.maximum(v, 0) ** (1 / gamma), 255).astype(int))
+    ramp = np.arange(256)
+    luma = np.repeat(ramp, 2)[None].repeat(2, axis=0)  # 512 x 2, so each chroma plane holds the ramp once
+    frame = np.concatenate([luma.ravel(), ramp, ramp]).astype(np.uint8).tobytes()
+    for contrast, saturation, gamma in ((1.08, 1.25, 1.06), (1.05, 0.88, 1.0)):
+        out = np.frombuffer(subprocess.run(
+            [csdm.FFMPEG, "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "512x2", "-i", "-",
+             "-vf", edit.grade(contrast, saturation, gamma), "-f", "rawvideo", "-"],
+            input=frame, capture_output=True, check=True).stdout, np.uint8)
+        assert (out[:512:2] == eq(ramp, contrast, gamma)).all()
+        assert (out[1024:1280] == eq(ramp, saturation)).all() and (out[1280:] == eq(ramp, saturation)).all()
+
+
+def test_motion():
+    h = edit.H + 2 * edit.FEED_H  # with the killfeed strips below the game picture
+    luma = np.full((h, edit.W), 100, np.uint8)
+    luma[:edit.H, edit.W // 2 + 200:] = 180  # an edge 200 pixels right of the centre
+    raw = np.concatenate([luma.ravel(), np.full(h * edit.W // 2, 128, np.uint8)])
+    shot = {"times": [0, 1.0, 3]}  # a kill one second in
+    velocity = edit.preset_without("velocity")
+    assert edit.motion(raw, shot, velocity, 0, 59) is raw  # nothing moves before the kill
+
+    flash = edit.motion(raw, shot, edit.preset_without("velocity", ["zoom", "shake"]), 0, 60)
+    gain = flash[:edit.H * edit.W].astype(int) - raw[:edit.H * edit.W]
+    assert (gain == 53).all() and (flash[edit.H * edit.W:] == raw[edit.H * edit.W:]).all()  # what eq=brightness=0.22 adds
+
+    zoom = edit.motion(raw, shot, edit.preset_without("velocity", ["shake", "flash"]), 0, 60)
+    row = zoom[edit.H // 2 * edit.W:][:edit.W].astype(int)
+    edge = np.flatnonzero(row > 140)[0] - edit.W // 2
+    scale = 1 / (1 + velocity["zoom"])  # how much of the picture still fills the frame, at the kill
+    assert abs(edge - 200 / scale) < 1.5, edge
+    assert (zoom[edit.H * edit.W:h * edit.W] == raw[edit.H * edit.W:h * edit.W]).all()  # the strips stay put
+
+
+def test_model_download():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp, data, models = Path(tmp), csdm.DATA, csdm.MODELS
+        (tmp / "weights").write_bytes(b"w" * 3_000_000)
+        good = hashlib.sha256(b"w" * 3_000_000).hexdigest()
+        try:
+            csdm.DATA = tmp / "data"
+            csdm.MODELS = {"ok.pth": ((tmp / "weights").as_uri(), good), "bad.pth": ((tmp / "weights").as_uri(), "0" * 64)}
+            assert csdm.model("ok.pth").read_bytes() == b"w" * 3_000_000
+            try:
+                csdm.model("bad.pth")
+                raise AssertionError("a damaged download was kept")
+            except RuntimeError:
+                pass
+            assert sorted(f.name for f in (csdm.DATA / "models").iterdir()) == ["ok.pth"]  # nothing half-written left
+        finally:
+            csdm.DATA, csdm.MODELS = data, models
+
+
+def test_render():
+    """Every filter the render uses exists in the shipped ffmpeg, in both formats."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        clips = [clip(i, [1000 + 60 * i, 1100 + 60 * i]) for i in range(2)]
+        song = tmp / "song.m4a"
+        subprocess.run([csdm.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "sine=440:d=120", "-c:a", "aac", str(song)],
+                       check=True)
+        line = edit.plan(clips, {"beats": (np.arange(220) * 0.53).tolist()}, edit.preset_without("velocity"), 100)
+        for shot, c in zip(line["shots"], clips):
+            shot["clip"] = tmp / f"{c['id']}.mp4"
+            subprocess.run([csdm.FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=1920x1080:120:d={shot['length'] + 1}",
+                            "-f", "lavfi", "-i", "sine=880", "-shortest", *edit.ENCODE, "-c:a", "aac", str(shot["clip"])],
+                           check=True)
+        videos = edit.render(line, song, edit.preset_without("velocity"), edit.FORMATS, tmp, tmp / "out")
+        for video, size in zip(videos, ("1920,1080", "1080,1920")):
+            found = subprocess.run([csdm.FFPROBE, "-v", "error", "-select_streams", "v", "-show_entries",
+                                    "stream=width,height:format=duration", "-of", "csv=p=0", str(video)],
+                                   capture_output=True, text=True, check=True).stdout.split()
+            assert found[0] == size and abs(float(found[1]) - (line["end"] - line["start"])) < 0.1, found
 
 
 def test_tidy_beats():

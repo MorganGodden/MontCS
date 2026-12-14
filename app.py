@@ -1,6 +1,7 @@
 """Local web UI. Run: python app.py, then open http://127.0.0.1:5730"""
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import queue
@@ -31,7 +32,11 @@ DEMOS, MUSIC, OUT, PREVIEW = DATA / "demos", DATA / "music", DATA / "out", DATA 
 SIZES = (10, 25, 50, 100)  # MB
 AUDIO_TYPES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac"}
 UI = Path(__file__).parent / "ui/.output/public"  # the page, built by: cd ui && npm run build
-YTDLP = [sys.executable, "-m", "yt_dlp", "--js-runtimes", "node", "--no-playlist", "--no-progress", "--no-warnings"]
+# Song search and links: yt-dlp needs a JavaScript runtime to read YouTube. Without both, only files can be added.
+# shortcut: kept for the Linux release only; needs a legal check and the payment provider's OK before a wider launch.
+JS = next((name for name in ("node", "deno") if shutil.which(name)), None)
+LINKS = bool(JS) and importlib.util.find_spec("yt_dlp") is not None
+YTDLP = [sys.executable, "-m", "yt_dlp", "--js-runtimes", str(JS), "--no-playlist", "--no-progress", "--no-warnings"]
 
 app = Flask(__name__)
 work = queue.Queue()
@@ -299,7 +304,7 @@ def state():
                 "ready": (PREVIEW / f"{c['id']}.mp4").exists(), "failed": c["id"] in unplayable} for c in library()]
     return jsonify(clips=clips, matches=[{k: m[k] for k in ("id", "map", "date")} for m in matches()], songs=songs(),
                    videos=videos(), jobs=[job_view(j) for j in jobs[-12:]], sizes=SIZES, effects=edit.EFFECTS, moves=moves.MOVES, ordinary=ORDINARY_NAMES,
-                   shapes=edit.SHAPES, angles=guncam.NAMES,
+                   shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS,
                    minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS,
                    styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
 
@@ -444,6 +449,10 @@ def remove_song(song):
     return jsonify(ok=True)
 
 
+NO_LINKS = "Song search is not available here. Add a file instead."
+BROKEN_LINKS = "Song search isn't working right now. Add a file instead."
+
+
 def is_link(text):
     return text.startswith(("https://", "http://"))
 
@@ -451,11 +460,14 @@ def is_link(text):
 @app.post("/music/search")
 def search_music():
     text = request.get_json()["text"].strip()
+    if not LINKS:
+        raise ValueError(NO_LINKS)
     if not text or is_link(text):
         raise ValueError("Type a song or artist to search for")
     found = subprocess.run([*YTDLP, "--flat-playlist", "-J", "--", f"ytsearch5:{text}"], capture_output=True, text=True)
     if found.returncode:
-        raise ValueError("Search failed: " + found.stderr.strip()[-300:])
+        print(found.stderr, file=sys.stderr)
+        raise ValueError(BROKEN_LINKS)
     return jsonify([{"url": e["url"], "title": e["title"], "by": e.get("channel") or "", "seconds": e.get("duration")}
                     for e in json.loads(found.stdout)["entries"]])
 
@@ -463,6 +475,8 @@ def search_music():
 @app.post("/music/download")
 def download_music():
     url = request.get_json()["url"].strip()
+    if not LINKS:
+        raise ValueError(NO_LINKS)
     if not is_link(url):
         raise ValueError("That is not a link")
     song = hashlib.sha256(url.encode()).hexdigest()
@@ -474,7 +488,9 @@ def download_music():
                               "-o", str(MUSIC / f"{song}.%(ext)s"), "--", url], capture_output=True, text=True)
         path = MUSIC / f"{song}.m4a"
         if got.returncode or not path.exists():
-            raise ValueError("Download failed: " + (got.stderr.strip()[-300:] or "only tracks under 20 minutes work"))
+            print(got.stderr, file=sys.stderr)
+            # yt-dlp skips a track the duration filter rejects without an error
+            raise ValueError(BROKEN_LINKS if got.stderr.strip() else "Only tracks under 20 minutes work")
         (MUSIC / f"{song}.name").write_text(got.stdout.strip().splitlines()[0])
         progress("Finding the beat", expect=10)
         prepare_song(path)
@@ -665,7 +681,7 @@ if __name__ == "__main__":
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:  # a second copy would delete the first one's work in progress
         sys.exit(f"Already running. Open http://127.0.0.1:{PORT}")
-    for leftover in [*DATA.glob("tmp*"), *DEMOS.glob("*.part"), *MUSIC.glob("*.part"), *DATA.glob("*/*.copy")]:
+    for leftover in [*DATA.glob("tmp*"), *DEMOS.glob("*.part"), *MUSIC.glob("*.part"), *(DATA / "models").glob("*.part"), *DATA.glob("*/*.copy")]:
         shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
 
     def stop(*_):

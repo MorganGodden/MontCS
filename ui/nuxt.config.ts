@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 // The app is a single page served by app.py. In development, `npm run dev` sends the API to it.
 const api = ['/state', '/song', '/files', '/draft', '/demos', '/music', '/start', '/export', '/videos', '/shrink']
 
@@ -13,6 +16,18 @@ export default defineNuxtConfig({
   colorMode: { preference: 'dark' },
   // app.py serves the built page without an icon server, so the icons Nuxt UI uses here go in the bundle
   icon: { provider: 'none', clientBundle: { scan: true, icons: ['lucide:chevron-down', 'lucide:check', 'lucide:minus', 'lucide:loader-circle', 'lucide:x'] } },
-  vite: { server: { proxy: Object.fromEntries(api.map(path => [path, { target: 'http://127.0.0.1:5730', changeOrigin: true }])) } },
+  vite: {
+    server: { proxy: Object.fromEntries(api.map(path => [path, { target: 'http://127.0.0.1:5730', changeOrigin: true }])) },
+    // The licences of every package in the page's bundle, for THIRD_PARTY_NOTICES.txt (scripts/notices.py).
+    // Vite lists them, but Nuxt leaves the file out of its output, so it is taken from the bundle into .nuxt/.
+    environments: { client: { build: { license: { fileName: 'licenses.md' } } } },
+    plugins: [{
+      name: 'montcs:licences',
+      generateBundle: { order: 'post', handler(_, bundle) {
+        const list = bundle['licenses.md']
+        if (list?.type === 'asset') writeFileSync(fileURLToPath(new URL('.nuxt/licenses.md', import.meta.url)), list.source)
+      } },
+    }],
+  },
   compatibilityDate: '2026-12-01',
 })

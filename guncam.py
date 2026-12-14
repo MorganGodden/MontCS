@@ -112,7 +112,8 @@ def steady(path, fps=FPS, tick_rate=64, out_fps=120, size=None):
     import subprocess
 
     import edit  # here, not at the top: csdm.py inject imports this module before CS2 starts
-    small = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=240:136,format=gray",
+    from csdm import FFMPEG
+    small = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-vf", "scale=240:136,format=gray",
                             "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
     frames = np.frombuffer(small, np.uint8).reshape(-1, 136 * 240).astype(np.float32)
     changes = np.abs(np.diff(frames, axis=0)).mean(1)  # changes[i]: from frame i to i + 1
@@ -123,9 +124,9 @@ def steady(path, fps=FPS, tick_rate=64, out_fps=120, size=None):
     w, h = size or SIZE
     size = w * h * 3 // 2
     out = path.with_suffix(".steady.mp4")
-    reader = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+    reader = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
                               stdout=subprocess.PIPE)
-    writer = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}",
+    writer = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}",
                                "-r", str(tick_rate), "-i", "-", "-i", str(path), "-map", "0:v", "-map", "1:a?", "-r", str(out_fps),
                                *edit.ENCODE, "-preset", "p4", "-cq", "17", "-c:a", "copy",
                                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
@@ -147,9 +148,10 @@ def join(first_person, camera, at, out, fps=120):
     import subprocess
 
     import edit  # here, not at the top: csdm.py inject imports this module before CS2 starts
+    from csdm import FFMPEG
     at = round(at * fps) / fps  # on a frame, so neither side loses or repeats one
     part = out.with_suffix(".part.mp4")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(first_person), "-i", str(camera), "-filter_complex",
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-i", str(first_person), "-i", str(camera), "-filter_complex",
                     f"[0:v]trim=end={at},setpts=PTS-STARTPTS[a];[1:v]trim=start={at},setpts=PTS-STARTPTS[b];"
                     "[a][b]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "0:a?", *edit.ENCODE, "-preset", "p4",
                     "-cq", "17", "-c:a", "copy", str(part)], check=True)

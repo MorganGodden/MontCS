@@ -1,11 +1,13 @@
 """Everything that touches CS Demo Manager or the CS2 install."""
 import csv
+import hashlib
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
@@ -13,6 +15,8 @@ ROOT = Path(__file__).parent
 DATA = ROOT / "data"
 CSDM = ROOT / "vendor/csdm/csdm"
 ANALYSER = ROOT / "vendor/csdm/resources/static/csda"  # what CS Demo Manager reads demos with
+# The LGPL build setup.sh downloads, so the app never depends on GPL-only parts; PATH's only when it is missing.
+FFMPEG, FFPROBE = (str(f) if (f := ROOT / "vendor/ffmpeg/bin" / name).exists() else name for name in ("ffmpeg", "ffprobe"))
 STEAM = Path.home() / ".local/share/Steam"
 BACKUP = DATA / "cfg-backup"
 CSDM_SETTINGS = Path.home() / ".config/csdm/settings.json"
@@ -25,10 +29,41 @@ SILENT = "CS2-montage-silent"
 GB_PER_SECOND = 1.0  # measured: 0.95 GB of raw frames per recorded second at 1080p120
 LATE = 4  # measured: recordings show and play everything this many ticks earlier than the demo says
 SPLIT_GAP, LEAD, TAIL = 6 * TICK, 3 * TICK, 2 * TICK
+# Model weights by file name: where they come from and their sha256. Licences: beat_this MIT, SAM Apache-2.0,
+# torchvision's Mask R-CNN none stated (trained on COCO).
+# shortcut: upstream URLs, which can move or vanish; point them at our own storage once there is one.
+MODELS = {
+    "beat_this-final0.ckpt": ("https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",
+                              "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"),
+    "maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth": (
+        "https://download.pytorch.org/models/maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth",
+        "73cbd0190fcbe3ba339921fbce2c3a0b6bb9126c9a133c85e43a2a8e060a109e"),
+    "sam_vit_b_01ec64.pth": ("https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth",
+                             "ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912"),
+}
 
 
 class Blocked(RuntimeError):
     """Recording cannot start right now; the demo itself is fine."""
+
+
+def model(name):
+    """The path of a model's weights, downloaded to DATA/models the first time and checked against their hash."""
+    path = DATA / "models" / name
+    if not path.exists():
+        url, digest = MODELS[name]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        found = hashlib.sha256()
+        with urllib.request.urlopen(url, timeout=60) as answer, \
+                tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as part:
+            while chunk := answer.read(1 << 20):
+                found.update(chunk)
+                part.write(chunk)
+        if found.hexdigest() != digest:
+            Path(part.name).unlink()
+            raise RuntimeError(f"The download of {name} was damaged. Try again.")
+        Path(part.name).replace(path)
+    return path
 
 
 # --- Steam / CS2 ---------------------------------------------------------
@@ -305,7 +340,7 @@ def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
         "closeGameAfterRecording": True, "concatenateSequences": False,
         "ffmpegSettings": {
             "audioBitrate": 256, "constantRateFactor": 14, "customLocationEnabled": True,
-            "customExecutableLocation": shutil.which("ffmpeg"), "videoContainer": "mp4",
+            "customExecutableLocation": shutil.which(FFMPEG), "videoContainer": "mp4",
             "videoCodec": "h264_nvenc", "audioCodec": "aac", "inputParameters": "",
             "outputParameters": "-preset p4 -tune hq -rc vbr -cq 17 -b:v 0 -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p "
                                 "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"},
