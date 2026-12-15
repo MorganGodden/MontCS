@@ -4,7 +4,8 @@ How MontCS screens are designed and built. A new screen, part or state starts he
 here, add it here first, with the reason, in the same pull request. That way the next person finds it.
 
 The direction is **editorial**: the app reads like a magazine page about your video, not like a control panel. The
-design canvas shows it in four boards: the editor when ready, while recording, on first run, and these foundations.
+design canvas shows it in five boards: the editor when ready, while recording, on first run, these foundations and the
+signature.
 An earlier, denser "editor" pass sits on the canvas's second page for comparison. The page today (`ui/`) is being
 moved to the editorial design. "From today's page" at the end lists what changes.
 
@@ -15,15 +16,15 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 
 ## Principles
 
-1. **Footage first.** Everything around the picture is warm ink and paper. The footage is the only strong colour on
-   screen. One accent colour, a single setting, marks where you are; by default it is paper, so the page stays black
-   and white.
+1. **Ink, paper and gold.** Everything around the picture is warm ink and paper, and gold is the interface's one
+   colour: the signature, the one button, and where you are. The footage brings the rest.
 2. **Type leads.** A serif tells the story: the video, as a sentence. A plain sans does the work, and a mono counts.
    Lines divide the page. Boxes are only for the picture and for things that float.
 3. **Say it as a sentence.** The video is described in one sentence, and its settings are words in it. More detail
    is always one step further in, never all at once ([The sentence](#the-sentence)).
 4. **One next step.** Every state says in plain words what is happening and what to do next. It has at most one
-   paper button. Everything else is a word: text buttons, underlined words, links.
+   gold button: Export video in the masthead, or, before there is a video, the step's own button in the column.
+   Everything else is a word: text buttons, underlined words, links.
 5. **Every state is designed.** Each screen is drawn and built for each state in [States](#states), not only for
    the ready one.
 6. **No platform by default.** MontCS makes videos for TikTok, YouTube Shorts and others. Anything that belongs to
@@ -37,9 +38,9 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 
 | Region | Size | Element | Holds |
 |---|---|---|---|
-| Masthead | 64px high | `<header>`, the signature as the `<h1>` | the signature, "Video No. 4" · Library, Exports, Settings as text buttons |
+| Masthead | 72px high | `<header>`, the signature as the `<h1>` | the signature, "Video No. 4" in gold, Undo my changes · Library, Exports, Settings as text buttons · **Export video** |
 | Stage | the rest of the width | `<main>` | the picture(s), then one row: the figure caption, and play, time, volume, View |
-| Column | 440px wide | `<aside aria-label="Your video">` | the kicker, the sentence, its choices, the standfirst, the paper button, More settings |
+| Column | 440px wide | `<aside aria-label="Your video">` | the kicker with More settings beside it, the sentence, its choices, the standfirst |
 | Timeline | 192px high, full width | `<section aria-labelledby>` | a 42px bar (count, Add a spare clip, Reset transitions, Key), the ruler, the Clips lane, the Song lane |
 
 - Everything is on one surface, ink. 1px rules split the regions. There are no padding wrappers or cards around
@@ -68,7 +69,7 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 | Slideover (`USlideover`, 560px, serif title) | managing things: Library (matches and clips), Exports, Settings | changing the video being edited |
 | Menu (`UDropdownMenu`) | options set rarely: View › Safe zones, Full screen | anything needed to finish a video |
 | Toast (`UToast`) | results: an export is done, an update is ready | errors that need an action (they go in the column) |
-| Small window (prompt, sign-in) | one question or one form: the signature, one sentence, one paper button | more than one task |
+| Small window (prompt, sign-in) | one question or one form: the signature, one sentence, one gold button | more than one task |
 
 ## The sentence
 
@@ -85,7 +86,8 @@ Settings come in three layers, each one step further in, in the same column. Nob
    - There are two to six choices, one line each, with at most one more line of description.
    - The list may end with one link further in: Speed, effects and transitions; Change your default in Settings;
      Open the library.
-3. **More settings.** Everything else for this video, on one page of the column, with Done to go back: speed,
+3. **More settings.** Opened from the link beside the kicker. Everything else for this video, on one page of the
+   column, with Done to go back: speed,
    effects, transitions made from your clips, formats. Options for the app, such as the default length and running
    in the background, stay in Settings.
 
@@ -121,26 +123,36 @@ Contrast ratios are against Ink. Text needs 4.5:1. An outline that is the only s
 | Rule | `--ui-border` | #2b2a26 | lines between parts | decoration |
 | Strong rule | `--ui-border-accented` | #3b3a35 | menu edges, dashed empty lanes | decoration |
 | Outline | `--color-outline` (in `@theme`: `border-outline`, `decoration-outline`) | #78746b | underlines under words, radios, the outline button | 4.18 |
-| Paper | `--ui-text-highlighted` | #f2eee6 | titles, the sentence, the paper button | 16.80 |
+| Paper | `--ui-text-highlighted` | #f2eee6 | titles, the sentence, the play button | 16.80 |
 | Text | `--ui-text` | #dcd8cf | body, the clip sentence | 13.67 |
 | Muted | `--ui-text-muted` | #a8a399 | kickers, standfirsts, labels, text buttons | 7.74 |
 | Dimmed | `--ui-text-dimmed` | #8c887f | asides only | 5.50 (4.72 on Hover) |
 | Error | `--ui-error` | #f0968c | failures | 8.75 |
 | Warning | `--ui-warning` | #e6c36a | not enough clips, a choice that was overruled | 11.46 |
 
-**The accent** is `primary`, defined as a full scale in `main.css`. It is used only for:
+**The accent** is `primary`, defined as a full scale in `main.css`. It is gold (#dcb866, 10.27 on Ink, and ink text
+on it at 10.27) by default. It is used only for:
 
-- the paper button;
+- the gold button;
 - the selection ring;
 - the rule over open choices;
 - the drop;
 - transitions made from your clips;
 - progress;
 - "now" tags (REC, DROP);
-- radio and checkbox fills.
+- radio and checkbox fills;
+- "Video No." in the masthead.
 
-It is Paper (#f2eee6) by default. It can be Cobalt (#9db0ff, 9.34), Lime (#c9ec6e, 14.54) or Rose (#f2a7b8, 10.18).
-Each takes ink text on it (9:1 or more). Orange is not used anywhere.
+Words in a sentence are underlined in a dark gold (#8a7445); the open word's underline is the accent. The accent
+can also be Paper (#f2eee6, 16.8), Blue (#5f81ff, 5.62) or Rose (#f2a7b8, 10.18); then the button is flat in that
+colour. Orange is not used anywhere.
+
+**Gold metal** is for the signature and the one button only, never for text or large areas:
+
+- The button is a vertical gradient from #f8e9b8 to #c19343 and back, with brushed grain (an SVG noise overlay at
+  22%), a light inner top edge, and a sheen that crosses it on hover. Its text is #1a1408, at 6.5:1 or more on every
+  part of the metal.
+- The signature's gold is in [The signature](#the-signature).
 
 Clip thumbnails without a picture use a dark tint per map, with paper text (8.9:1 or more). Transitions made from
 your clips are accent bars; ordinary cuts are Outline bars, so the two differ in lightness as well as colour.
@@ -171,7 +183,7 @@ your clips are accent bars; ordinary cuts are Outline bars, so the two differ in
   - Within a group, items sit 8 to 14 apart. Between groups there is a rule, with 18 to 34 above and 14 to 18
     below.
 - Sizes:
-  - the paper button is 46 high;
+  - the gold button is 40 high in the masthead and 44 in the column;
   - the outline button is 44;
   - text buttons are 28 to 32;
   - the play button is 36 round.
@@ -194,15 +206,38 @@ your clips are accent bars; ordinary cuts are Outline bars, so the two differ in
 
 ## The signature
 
-The wordmark is "MontCS" signed in one stroke, like a player's signature sticker.
+The wordmark is "MontCS" signed with a heavy pen, like a player's gold signature sticker. The signature board on
+the canvas shows it, with its light and its peel.
 
-- It is set in Ms Madi, tilted 6° up, with ink strokes on a die-cut paper edge and a slight lift. Gold, without the
-  edge, is for special editions only.
-- It ships as an outlined SVG (`ui/app/assets/signature.svg`, and `signature-gold.svg`), never as typed text. The
-  edge is part of the drawing, not a filter.
-- It is at least 120px wide. It appears only in the masthead, the sign-in window and the prompt window, and nowhere
-  else: not in copy, not as decoration.
-- It is the window's `<h1>`, an image named "MontCS".
+- **Lettering:** Kristi, with the stroke thickened by 3.5 units at a 132-unit size, tilted 6° up.
+- **Two textures:**
+  - gold: a warm gradient, brushed grain, a bevel from the stroke edges, and a specular highlight;
+  - a black outline (2.4 units) under the gold.
+- **The sticker:** a die-cut paper edge (7 units) around both, lifted a little off the page by a soft shadow.
+- **A fingerprint:** one faint print, on the C and S, as ridges that dull the shine. It is meant to be found, not
+  seen.
+- **Light:** the highlight follows the pointer while it is over the signature.
+- **The peel:** resting the pointer on it lifts the top-right corner, showing the paper back with a shadow under it.
+  In the app you can drag the corner further; let go and it springs back.
+- **Where it goes:** the masthead, the sign-in window and the prompt window, at least 120px wide. Never in copy, and
+  never as decoration.
+- **Its name:** it is the window's `<h1>`, named "MontCS" (visually hidden text when the picture is a canvas).
+
+**In the app** it is a small WebGL scene (`ui/app/components/Signature.vue`):
+
+- **Library:** OGL or plain WebGL2, not three.js: one subdivided quad in the sticker's shape, under 40 kB of code.
+- **Material:** gold, metal, roughness 0.28. Maps in `ui/app/assets/signature/`:
+  - a normal map from the stroke's distance field and the grain;
+  - a roughness map where the fingerprint raises it to about 0.5;
+  - an ID mask for the outline and the paper, which are not metal.
+- **Light:** a soft environment for the gold to reflect, and a key light that follows the pointer.
+- **Peel:** the vertex shader curls the mesh round a cylinder along the fold line. Hover lifts it to 15%, a drag
+  follows the pointer, and a critically damped spring brings it back.
+- **Quiet:** it draws only while the pointer is on it or the spring is moving; otherwise it is idle.
+- **Fallback:** without WebGL2, or with `prefers-reduced-motion`, an SVG of the same sticker shows instead
+  (`signature.svg`, with the filters the canvas uses), still, with no peel. The canvas is `aria-hidden`.
+- **Licence:** Kristi is under the SIL Open Font License; the lettering is outlined into the SVG and the mesh, so the
+  font is not shipped.
 
 ## Parts
 
@@ -210,11 +245,11 @@ Use Nuxt UI components in these variants. Shared `ui` presets go in `ui/app/app.
 
 | Part | Component | Looks | When |
 |---|---|---|---|
-| Paper button | `UButton color="primary" variant="solid"` | accent fill, ink text, 46 high | the one next step. A verb and its object: "Export video", "Find song" |
+| Gold button | `UButton color="primary" variant="solid"`, the `gold` preset | gold metal, ink text, 40 high in the masthead, 44 in the column | the one next step. A verb and its object: "Export video", "Find song" |
 | Outline button | `UButton variant="outline"` | Outline edge, paper text, 44 | Done, and the rare second action on a page |
 | Text button | `UButton variant="link" color="neutral"` | muted; paper and underlined on hover | everything else: Library, Undo my changes, Leave out |
 | Word | a `<button>` in the sentence | underlined in Outline; in the accent while open | a setting ([The sentence](#the-sentence)) |
-| Choices | `URadioGroup` in a `fieldset` with a kicker `legend` | an accent rule above, rows that light on hover | under the sentence |
+| Choices | `URadioGroup` in a `fieldset` with a kicker `legend` | a gold rule above, gold radios, rows that light on hover | under the sentence |
 | Kicker | `<p>` | mono caps, muted | above a headline; the state |
 | Rule | `USeparator` | 1px Rule | between regions and groups |
 | More link | text button | serif italic 22 and → | More settings, Speed, effects and transitions |
@@ -241,7 +276,7 @@ this").
 
 Every screen handles each of these.
 
-| State | Kicker | Headline or sentence | Standfirst | Paper button |
+| State | Kicker | Headline or sentence | Standfirst | Gold button |
 |---|---|---|---|---|
 | Starting | Starting | MontCS is starting. | | none |
 | Not signed in | none: the sign-in window shows instead | | | |
@@ -249,12 +284,12 @@ Every screen handles each of these.
 | No matches | Before your first video | Get your matches. | what happens, and to close CS2 first | Start |
 | Working (fetching, recording, preparing) | Recording · 42% | Recording seven clips. | what CS2 is doing, then a 2px progress rule with "3 of 7" and the time left | none |
 | Not enough clips | Not enough clips yet | the sentence, with the length word in Warning | how many seconds are missing, and what to do | Check for new matches |
-| Ready | Ready to export · 1:04 | the sentence | Play it through, then export… | Export video |
+| Ready | Ready to export · 1:04 | the sentence | Play it through, then export it at the top… | Export video, in the masthead |
 | Exporting | Exporting · 60% | the sentence | progress | none |
 | A job failed | Did not work | what did not work | what to do, in Error | the retry, if there is one |
 | Engine stopped | Stopped | MontCS stopped working. | | Restart |
 
-While a job runs, the sentence still works. The paper button comes back when its action can run.
+While a job runs, the sentence still works. Export video stays in the masthead, turned off, with a `title` saying when it will turn on.
 
 ## Words
 
@@ -381,12 +416,12 @@ The job, once `ui/a11y/` exists:
 
 | Today | Editorial |
 |---|---|
-| Orange (signal) for actions and marks | one accent, Paper by default; no orange |
-| Geist only; "CS2 montage" in mono caps | Instrument Serif for the story, Geist for controls, Geist Mono for counts; the signature as the `<h1>` |
+| Orange (signal) for actions and marks | gold: flat for marks, metal for the one button and the signature; no orange |
+| Geist only; "CS2 montage" in mono caps | Instrument Serif for the story, Geist for controls, Geist Mono for counts; the gold signature sticker as the `<h1>` |
 | The summary sentence of buttons, each opening a slideover | the sentence, each word opening its choices under it; a clip gets its own sentence |
-| The next-step heading at 40px, and its button | the kicker, the sentence or headline, the standfirst and one paper button, in the column |
+| The next-step heading at 40px, and its button | the kicker, the sentence or headline and the standfirst in the column; Export video and Undo my changes in the masthead |
 | The clip popover | the clip's sentence in the column ("← The whole video") |
-| Look's slideover (style, speed, effects, transitions, formats) | the look word (style); everything else on the More settings page |
+| Look's slideover (style, speed, effects, transitions, formats) | the look word (style); everything else on the More settings page, linked beside the kicker |
 | The timeline in a bordered, padded card, inside a bordered, padded footer | a docked region, edge to edge, split by one rule |
 | The waveform of the whole song over the clips | the Song lane in video time; dragging it moves the drop |
 | The "Show what TikTok covers" switch under the preview | View › Safe zones: Off, TikTok, YouTube Shorts (coming later) |
@@ -394,4 +429,4 @@ The job, once `ui/a11y/` exists:
 | Seams 12px wide; progress bars and the popover without names | 24px seams; every progress bar, menu and set of choices has a name |
 
 Library, Exports and Settings stay as slideovers, restyled with these tokens. The small prompt and sign-in windows
-take the signature, one serif sentence and one paper button.
+take the signature, one serif sentence and one gold button.
