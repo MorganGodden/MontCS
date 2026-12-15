@@ -166,11 +166,11 @@ fn open_sign_in(app: &AppHandle) {
     }
     let made = WebviewWindowBuilder::new(app, "sign-in", WebviewUrl::default())
         .title("Sign in to MontCS")
-        .inner_size(480.0, 340.0)
+        .inner_size(480.0, 470.0)
         .resizable(false)
         .maximizable(false)
         .center()
-        .background_color(Color(12, 12, 14, 255))
+        .background_color(Color(13, 13, 12, 255))
         .disable_drag_drop_handler()
         .build();
     if let Err(error) = made {
@@ -190,13 +190,13 @@ fn ask_to_record(app: &AppHandle) {
     }
     let made = WebviewWindowBuilder::new(app, "prompt", WebviewUrl::default())
         .title("MontCS")
-        .inner_size(460.0, 210.0)
+        .inner_size(460.0, 264.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
         .always_on_top(true)
         .center()
-        .background_color(Color(12, 12, 14, 255))
+        .background_color(Color(13, 13, 12, 255))
         .disable_drag_drop_handler()
         .build();
     if let Err(error) = made {

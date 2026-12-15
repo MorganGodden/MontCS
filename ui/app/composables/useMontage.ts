@@ -10,7 +10,12 @@ const draft = shallowRef<any>(null)
 const problem = ref('')
 const stopped = ref('')  // why the engine is gone, once it is
 const selected = ref<string | null>(null)
-const openStep = ref<string | undefined>()
+const openStep = ref<string | undefined>()  // the slideover that is open: library, finished (Exports) or settings
+// The word of the column's sentence whose choices are open (DESIGN.md, The sentence); the timeline opens 'into' too.
+const openWord = ref<string | null>(null)
+// The platform whose safe zones show over the vertical picture (utils/zones.ts), kept for the next time
+const safeZones = ref<string | null>(import.meta.client ? localStorage.getItem('zones') : null)
+watch(safeZones, z => { if (z) localStorage.setItem('zones', z); else localStorage.removeItem('zones') })
 const songInfo = shallowRef<any>(null)
 const preview = shallowRef<Preview | null>(null)
 const time = ref(0)  // seconds into the video
@@ -201,7 +206,7 @@ function finishDownloads() {
 export function useMontage() {
   toast ??= useToast()
   return {
-    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, volume, copying, choice, changed,
+    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, openWord, safeZones, songInfo, preview, time, span, playState, volume, copying, choice, changed,
     length, lengthName, setLength, setDefaultLength,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
     move, leaveOut, addSpare, setCut, setCam, setEmphasis, moveDrop, take, download,

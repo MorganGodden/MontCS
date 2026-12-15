@@ -18,18 +18,18 @@ const wheel = (e: WheelEvent) => { percent.value = Math.min(Math.max(percent.val
 <template>
   <div class="flex items-center gap-3">
     <UButton
-      :disabled="!has" color="neutral" variant="solid" size="lg" class="size-11 shrink-0 justify-center rounded-full"
+      :disabled="!has" color="neutral" variant="solid" size="lg" class="size-9 shrink-0 justify-center rounded-full bg-(--ui-text-highlighted) text-(--ui-bg) hover:bg-white"
       :icon="{ loading: 'i-lucide-loader-circle', playing: 'i-lucide-pause', paused: 'i-lucide-play' }[playState]"
       :ui="{ leadingIcon: playState === 'loading' ? 'animate-spin' : '' }"
       :aria-label="{ loading: 'Loading', playing: 'Pause', paused: 'Play' }[playState]" @click="toggle"
     />
-    <span class="font-mono text-sm whitespace-nowrap tabular-nums"><span class="text-highlighted">{{ clock(has ? time : 0) }}</span><span class="text-dimmed"> / {{ clock(total) }}</span></span>
-    <div class="ml-auto flex items-center gap-1.5 text-muted" @wheel.prevent="wheel">
+    <span class="font-mono text-[13px] whitespace-nowrap tabular-nums"><span class="text-highlighted">{{ clock(has ? time : 0) }}</span><span class="text-dimmed"> / {{ clock(total) }}</span></span>
+    <div class="flex items-center gap-1.5 text-muted" @wheel.prevent="wheel">
       <UButton
         variant="ghost" color="neutral" size="xs" :aria-label="volume ? 'Mute' : 'Unmute'" @click="mute"
         :icon="!volume ? 'i-lucide-volume-x' : volume < 0.5 ? 'i-lucide-volume-1' : 'i-lucide-volume-2'"
       />
-      <USlider v-model="percent" :min="0" :max="100" :step="1" size="xs" color="neutral" class="w-24" aria-label="Volume" />
+      <USlider v-model="percent" :min="0" :max="100" :step="1" size="xs" color="neutral" class="w-20" aria-label="Volume" />
       <span class="w-9 text-right font-mono text-xs tabular-nums" aria-hidden="true">{{ percent }}%</span>
     </div>
     <slot />

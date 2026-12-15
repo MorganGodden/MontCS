@@ -1,12 +1,13 @@
 <script setup lang="ts">
+// The stage (DESIGN.md, Layout): every format being exported, side by side at its own shape; under them the figure
+// caption (the clip under the playhead, in words: the pictures' text alternative), the transport and View.
 import { Preview } from '~/utils/preview'
+import { SAFE_ZONES } from '~/utils/zones'
 
-const { draft, choice, time, span, playState, clip, preview, volume } = useMontage()
+const { draft, choice, time, span, playState, clip, preview, volume, safeZones } = useMontage()
+const next = useNextStep()
 const tall = useTemplateRef<any>('tall'), wide = useTemplateRef<any>('wide')
-const showZones = ref(false)
-// every format the export makes is shown, one above the other
 const shows = (format: string) => choice.formats.includes(format)
-const both = computed(() => shows('vertical') && shows('landscape'))
 
 onMounted(() => {
   const p: Preview = new Preview({ vertical: tall.value.canvas, landscape: wide.value.canvas }, {
@@ -20,47 +21,69 @@ onMounted(() => {
   })
   p.show(choice.formats)
   preview.value = p
+  addEventListener('keydown', key)
 })
+onUnmounted(() => removeEventListener('keydown', key))
 watch(() => choice.formats, formats => preview.value?.show(formats))
 
+const at = computed(() => Math.max(draft.value?.shots.findLastIndex((s: any) => s.times[0] <= span.value[0] + time.value) ?? -1, 0))
 /** What shows over the picture: nothing once the clip under the playhead has its preview files. */
 const card = computed(() => {
-  const shot = draft.value?.shots.findLast((s: any) => s.times[0] <= span.value[0] + time.value) ?? draft.value?.shots[0]
+  const shot = draft.value?.shots[at.value]
   if (!shot) return { title: 'Your preview shows here', lines: [] }
-  if (preview.value && !preview.value.works) return { title: 'No preview in this browser', lines: ['It needs WebGL and WebCodecs, which are not available here. Exporting still works.'] }
+  if (preview.value && !preview.value.works) return { title: 'No preview here', lines: ['It needs WebGL and WebCodecs, which are not available here. Exporting still works.'] }
   const c = clip(shot.id)
   if (!c || c.ready) return null
-  return { title: kills(c), lines: [c.weapons.join(', '), `${mapName(c.map)}, round ${c.round}`], small: c.recorded ? 'Preparing the preview' : 'Not recorded yet' }
+  return { title: kills(c), lines: [`${c.weapons.join(', ')} · ${mapName(c.map)}, round ${c.round}`], small: c.recorded ? 'Preparing the preview' : 'Not recorded yet' }
 })
+const NUM = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+/** The figure caption: the clip under the playhead, in words. */
+const caption = computed(() => {
+  const d = draft.value, c = d?.shots.length && clip(d.shots[at.value].id)
+  if (!c) return null
+  const who = c.kills === 1 ? kills(c) : `${NUM[c.kills]?.replace(/^./, x => x.toUpperCase()) ?? c.kills} kills`
+  return { fig: `${at.value + 1}/${d.shots.length}`, text: `${who} with the ${c.weapons.join(' and the ')}, ${mapName(c.map)}, round ${c.round}` }
+})
+const zones = computed(() => SAFE_ZONES.find(z => z.id === safeZones.value)?.zones ?? null)
+const fullScreen = () => (shows('vertical') ? tall : wide).value?.enter()
+const view = computed(() => [
+  [{ type: 'label' as const, label: 'Safe zones' },
+    { label: 'Off', type: 'checkbox' as const, checked: !safeZones.value, onUpdateChecked: () => { safeZones.value = null } },
+    ...SAFE_ZONES.map(z => ({ label: z.zones ? z.name : `${z.name}, coming later`, type: 'checkbox' as const, disabled: !z.zones,
+      checked: safeZones.value === z.id, onUpdateChecked: () => { safeZones.value = z.id } }))],
+  [{ label: 'Full screen', kbds: ['f'], onSelect: fullScreen }],
+])
+/** F: full screen, unless typing */
+function key(e: KeyboardEvent) {
+  if (e.key !== 'f' || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return
+  if (draft.value?.shots.length) { e.preventDefault(); fullScreen() }
+}
+const firstRun = computed(() => !draft.value?.shots.length && ['song', 'matches'].includes(next.value.kind))
 </script>
 
 <template>
-  <section aria-label="Preview" class="stage md:sticky md:top-8" :class="{ both, zones: shows('vertical') }">
-    <div class="flex flex-col items-center gap-4">
-      <PreviewScreen v-show="shows('vertical')" ref="tall" format="vertical" :card :zones="showZones" class="vertical" />
-      <PreviewScreen v-show="shows('landscape')" ref="wide" format="landscape" :card class="landscape" />
+  <main class="flex min-h-0 min-w-0 flex-col px-8 pt-6 pb-3.5">
+    <h2 class="sr-only">Preview</h2>
+    <FirstSteps v-if="firstRun" />
+    <!-- the canvases stay, hidden, before the first video: the preview draws on them -->
+    <div v-show="!firstRun" class="flex min-h-0 flex-1 flex-col">
+      <div class="flex min-h-0 flex-1 items-center justify-center gap-6">
+        <PreviewScreen v-show="shows('vertical')" ref="tall" format="vertical" :card :zones class="h-full flex-none" />
+        <PreviewScreen v-show="shows('landscape')" ref="wide" format="landscape" :card class="max-h-full max-w-220 min-w-0 flex-1" />
+      </div>
+      <div class="mt-3 flex h-12 shrink-0 items-center gap-3.5">
+        <p class="m-0 flex min-w-0 items-baseline gap-3 overflow-hidden whitespace-nowrap">
+          <template v-if="caption">
+            <span class="font-mono text-[11px] tracking-[.12em] text-muted">FIG. {{ caption.fig }}</span>
+            <span class="truncate font-serif text-lg text-highlighted italic">{{ caption.text }}</span>
+          </template>
+        </p>
+        <PlayControls class="ms-auto">
+          <UDropdownMenu :items="view" :modal="false" :portal="false" :content="{ side: 'top', align: 'end' }" :ui="{ content: 'w-64' }">
+            <UButton trailing-icon="i-lucide-chevron-up" class="text-muted hover:text-highlighted">View</UButton>
+          </UDropdownMenu>
+        </PlayControls>
+      </div>
     </div>
-    <PlayControls class="mt-4" />
-    <USwitch v-if="shows('vertical')" v-model="showZones" size="sm" label="Show what TikTok covers" class="mt-3 text-muted" />
-  </section>
+  </main>
 </template>
-
-<style scoped>
-/* How large the pictures are. 100cqw x 100cqh is the scrolling part of the page, above the timeline (app.vue). They
-   take its height, less its padding (2 x 2rem) and the controls under them, and leave at least 22rem beside them for
-   the column on the right (with the 3rem gap). The vertical one is as tall as that allows. */
-.stage {
-  --tall: calc(100cqh - 8rem);
-  --room: calc(min(100cqw, 100rem) - 4rem - 3rem - 22rem);
-}
-.stage.zones { --tall: calc(100cqh - 10rem); }  /* and the TikTok switch */
-.vertical { width: min(var(--tall) * 9 / 16, var(--room)); }
-.landscape { width: min(var(--tall) * 16 / 9, var(--room), 48rem); }
-/* Both: one above the other, equally wide, and together (with the 1rem between them) as tall as the vertical one
-   alone. 16/9 + 9/16 = 337/144 heights per width. So the column is never wider than with the vertical one alone. */
-.both .vertical, .both .landscape { width: min((var(--tall) - 1rem) * 144 / 337, var(--room)); }
-@media (width < 48rem) {  /* one column, the pictures under the steps */
-  .vertical, .both .vertical, .both .landscape { width: min(100%, 18.75rem); }
-  .landscape { width: 100%; }
-}
-</style>
