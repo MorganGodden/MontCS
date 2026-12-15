@@ -24,7 +24,7 @@ watch(volume, v => { localStorage.setItem('volume', String(v)); preview.value?.s
 const wanted = new Set<string>()
 // What the person decided. null means: decide for me.
 const choice = reactive<any>({
-  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, style: null, timing: null, off: [], formats: ['vertical'],
+  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, style: null, timing: null, off: [], formats: ['vertical'],
   ...JSON.parse((import.meta.client && localStorage.getItem('look')) || '{}'),
 })
 let toast: ReturnType<typeof useToast> | null = null
@@ -35,7 +35,7 @@ const keepLook = () => localStorage.setItem('look', JSON.stringify({ style: choi
 const clip = (id: string | null) => state.value?.clips.find((c: any) => c.id === id?.split('~')[0])
 const cut = (a: any, b: any) => `${a.id}>${b.id}`
 const named = (kind: string) => state.value.moves[kind] ?? state.value.ordinary[kind]
-const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length))
+const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length || Object.keys(choice.emphasis).length))
 
 async function api(path: string, options: any = {}) {
   if (options.json) options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.json) }
@@ -81,7 +81,7 @@ async function refresh() {
     const s = state.value, now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed])  // what a new plan needs
     const names = s.videos.map((v: any) => v.name)
     if (videoNames && names.some((n: string) => !videoNames!.includes(n))) {
-      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {} })  // the next video starts fresh
+      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {}, emphasis: {} })  // the next video starts fresh
       openStep.value = 'finished'
     }
     videoNames = names
@@ -130,7 +130,7 @@ const exportVideo = () => act(async () => {
   await api('/export', { json: { ...choice, song: draft.value.song, style: draft.value.style, order: order() } })
   await refresh()
 })
-const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {} }); plan() }
+const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {} }); plan() }
 /** The clips in their order. Replays are not in it: they follow their clip. */
 const order = () => draft.value.shots.filter((s: any) => !s.parent).map((s: any) => s.id)
 
@@ -155,6 +155,8 @@ function addSpare(id: string, after: number) {
 function setCut(key: string, kind: string) { pin(); if (kind) choice.cuts[key] = kind; else delete choice.cuts[key]; plan() }
 /** How a clip is filmed: shape is a key of state.shapes, angle of state.angles. */
 function setCam(id: string, shape: string, angle: string) { pin(); choice.cams[id] = { shape, angle }; plan() }
+/** Whether a clip shows its kill messages big. The engine decides when the person has not (smoke kills, wallbangs). */
+function setEmphasis(id: string, on: boolean) { choice.emphasis[id] = on; plan() }
 function moveDrop(beat: number) { choice.drop = beat; choice.song = draft.value.song; plan() }
 
 function upload(kind: string, file: File) {
@@ -187,6 +189,6 @@ export function useMontage() {
   return {
     state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, volume, copying, choice, changed,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
-    move, leaveOut, addSpare, setCut, setCam, moveDrop, take, download,
+    move, leaveOut, addSpare, setCut, setCam, setEmphasis, moveDrop, take, download,
   }
 }

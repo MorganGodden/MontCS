@@ -4,6 +4,15 @@
 // suspend themselves, seek slowly and hand WebGL stale or black frames, which showed as freezes and glitches.
 
 /** Source seconds for song time t, read off the curve that curve() in edit.py made: one value per frame. */
+/** How much a shot's big kill messages show at music time t, from 0 to 1, and how much larger than at rest they
+ * are: callout() in edit.py. */
+export function callout(shot, t) {
+  const since = shot?.emphasis ? shot.times.slice(1, -1).filter(k => k <= t).map(k => t - k) : []
+  if (!since.length) return [0, 1]
+  const gone = Math.min(...since), smooth = x => { const c = Math.min(Math.max(x, 0), 1); return c * c * (3 - 2 * c) }
+  return [smooth(gone / 0.06) * (1 - smooth((gone - CALLOUT + 0.3) / 0.3)), 1 + 0.35 * (1 - smooth(gone / 0.2))]
+}
+
 export function remap(shot, t) {
   const {curve} = shot, at = Math.min(Math.max((t - shot.times[0] + OVERRUN) * FPS, 0), curve.length - 1)
   const i = Math.min(Math.floor(at), curve.length - 2)
@@ -12,6 +21,7 @@ export function remap(shot, t) {
 
 const FPS = 60, OVERRUN = 0.25  // as in edit.py
 const AHEAD = 24  // frames decoded past the one showing, so the next ones are ready in time even at burst speed
+const CALLOUT = 1.5  // seconds the big kill messages show after a kill, as in edit.py
 const MIXES = ['none', 'fade', 'fadewhite', 'smoothleft', 'smoothup', 'zoomin', 'hblur']
 // The transitions of moves.py. The numbers they run on come from frames() there, compose() draws the same as blend().
 const MOVES = {gun: 9, dive: 10, flick: 11, portal: 12, scope: 13, burn: 14, radar: 15}
@@ -25,6 +35,7 @@ uniform mat3 a0, a1, b0, b1, m0, m1;  // output to source pixels now and one fra
 uniform vec4 v, v1, v2, v3;
 uniform vec3 next;  // v.xyz one frame later
 uniform vec4 moveA, moveB;   // zoom margin, shift x, shift y, flash
+uniform vec2 calloutA, calloutB;  // the big kill messages: how much they show, and how much larger than at rest
 uniform float hasA, hasB, progress, vertical, killfeed, vignette;
 uniform int mix_;
 uniform vec4 grade;          // contrast, saturation, gamma, cool tint
@@ -36,7 +47,16 @@ vec2 spot(vec2 at, vec4 move) {
   vec2 s = vertical > .5 ? vec2(.5 + (at.x - .5) * 608. / 1920., at.y) : at;
   return move.x + s * (1. - 2. * move.x) + move.yz;
 }
-vec3 finish(sampler2D tex, vec3 c, vec2 at) {
+vec3 finish(sampler2D tex, vec3 c, vec2 at, vec2 call) {
+  if (call.x > 0.) {  // the killfeed rows large below the crosshair: with_callout() in edit.py
+    vec2 screen = vertical > .5 ? vec2(1080., 1920.) : vec2(1920., 1080.);
+    float s = (vertical > .5 ? 1.8 : 2.) * call.y;
+    vec2 f = (at * screen - vec2(screen.x / 2. - 360. * s, vertical > .5 ? 1150. : 640.)) / s;  // killfeed pixels
+    if (f.x > 0. && f.x < 720. && f.y > 0. && f.y < 170.) {
+      vec2 t = vec2((600. + f.x) / 1920., GAME + f.y / 170. * FEED);
+      c = mix(c, texture2D(tex, t).rgb, smoothstep(.4, .6, texture2D(tex, t + vec2(0., FEED)).r) * call.x);
+    }
+  }
   c = (c - .5) * grade.x + .5;
   float grey = dot(c, vec3(.2126, .7152, .0722));
   c = mix(vec3(grey), c, grade.y);
@@ -51,13 +71,13 @@ vec3 finish(sampler2D tex, vec3 c, vec2 at) {
   }
   return c;
 }
-vec3 clip(sampler2D tex, float has, vec4 move, vec2 at) {
+vec3 clip(sampler2D tex, float has, vec4 move, vec2 call, vec2 at) {
   if (has < .5) return vec3(.09, .13, .17);
   vec2 s = spot(at, move);
-  return finish(tex, texture2D(tex, vec2(s.x, clamp(s.y, 0.001, .999) * GAME)).rgb + move.w, at);
+  return finish(tex, texture2D(tex, vec2(s.x, clamp(s.y, 0.001, .999) * GAME)).rgb + move.w, at, call);
 }
-vec3 A(vec2 at) { return clip(a, hasA, moveA, at); }
-vec3 B(vec2 at) { return clip(b, hasB, moveB, at); }
+vec3 A(vec2 at) { return clip(a, hasA, moveA, calloutA, at); }
+vec3 B(vec2 at) { return clip(b, hasB, moveB, calloutB, at); }
 
 vec2 through(mat3 m, vec2 p) { vec3 h = m * vec3(p, 1.); return h.xy / h.z; }
 vec3 sweep(sampler2D tex, mat3 from, mat3 to, vec2 p) {
@@ -165,7 +185,7 @@ void main() {
   float p = progress;
   if (mix_ >= 9) {
     vec3 drawn = compose(spot(uv, moveB) * SIZE) + moveB.w;
-    c = p < .5 ? finish(a, drawn, uv) : finish(b, drawn, uv);
+    c = p < .5 ? finish(a, drawn, uv, calloutA) : finish(b, drawn, uv, calloutB);
   } else if (mix_ == 0) c = B(uv);
   else if (mix_ == 2) c = p < .5 ? mix(A(uv), vec3(1.), smoothstep(0., .4, p)) : mix(vec3(1.), B(uv), smoothstep(.5, 1., p));
   else if (mix_ == 3) c = mix(A(uv), B(uv), smoothstep(0., 1., uv.x + p * 2. - 1.));
@@ -458,6 +478,7 @@ export class Preview {
       }
       uniform(unit ? 'hasB' : 'hasA', shot && held[unit] === shot.id ? 1 : 0)
       uniform(unit ? 'moveB' : 'moveA', ...(shot ? this.move(shot, t, shot === to ? echo : []) : [0, 0, 0, 0]))
+      uniform(unit ? 'calloutB' : 'calloutA', ...callout(shot, t))
     })
     if (own) {
       const at = Math.min(frame, to.steps.length - 1), k = Math.min(Math.floor(at), to.steps.length - 2), between = at - k

@@ -214,6 +214,11 @@ ORDINARY_NAMES = {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White fla
 
 # --- Choosing a video ----------------------------------------------------
 
+def emphasised(clip, chosen):
+    """Whether a clip shows its kill messages big: as the person chose, otherwise for smoke kills and wallbangs."""
+    return chosen.get(clip["id"], any(tag.split()[-1] in edit.EMPHASIS_TAGS for tag in clip["tags"]))
+
+
 def choose(body):
     """Turn the person's choices into one video. Anything they left open (None) is decided here."""
     off, style, song, drop = body.get("off") or [], body.get("style"), body.get("song"), body.get("drop")
@@ -235,6 +240,9 @@ def choose(body):
     if not isinstance(cams, dict) or not all(isinstance(c, dict) and c.get("shape") in edit.SHAPES and
                                              (c["shape"] == "pov" or c.get("angle") in guncam.ANGLES) for c in cams.values()):
         raise ValueError("Unknown camera")
+    emphasis = body.get("emphasis") or {}  # by clip id; only the rendering reads it, so the server does not get it
+    if not isinstance(emphasis, dict) or not all(isinstance(on, bool) for on in emphasis.values()):
+        raise ValueError("Unknown kill message choice")
     usable = [c for c in library() if not c["used"] and c["id"] not in left_out | unplayable]
     # The planner is on the server: it gets what it reads of each clip (no files), the songs' beats and the choices.
     best = remote.plan({
@@ -247,6 +255,8 @@ def choose(body):
     # one per shot: a replay is its clip again, with the camera it is filmed from
     best["clips"] = [{**best["usable"][s["parent"] or s["id"]], "camera": s["camera"], "parent": s["parent"]}
                      for s in best["line"]["shots"]] if best["line"] else []
+    for shot, clip in zip(best["line"]["shots"] if best["line"] else [], best["clips"]):
+        shot["emphasis"] = emphasised(clip, emphasis)
     best["problem"] = problem(body, best, usable, all_songs)
     return best
 
@@ -380,6 +390,7 @@ def show_draft():
     # video: the small copies to play, first person until the free camera's are made
     shots = [{k: s[k] for k in ("id", "times", "source", "length", "drop", "transition", "camera", "parent")}
              | {"curve": edit.curve(s, best["preset"]), "steps": s.get("steps"), "radar": s.get("radar"), "hold": s.get("hold", 0),
+                "emphasis": s["emphasis"],
                 "video": stem if (PREVIEW / f"{(stem := footage(c)[1])}.mp4").exists() else c["id"]}
              for s, c in zip(best["line"]["shots"], best["clips"])] if best["line"] else []
     for i, shot in enumerate(shots[1:], 1):

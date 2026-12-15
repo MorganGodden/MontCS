@@ -66,6 +66,13 @@ After recording, the app looks for what each clip offers: the victim's outline, 
 - Looking takes about 15 seconds per clip, once. The first time, it downloads two models (560 MB) to `data/models`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
 - The gun cutout fits this machine's viewmodel settings (`GUN_AREA` in `moves.py`). Maps with two floors have no map flight.
 
+## Big kill messages
+
+A kill through smoke or a wall is hard to see. For those clips, the killfeed shows large below the crosshair after each
+kill, pops in and fades out after 1.5 seconds. It is on by itself for smoke kills and wallbangs; select any clip in the
+timeline to switch "Big kill messages" on or off. It is the player's own killfeed rows, found in the picture the same way
+as for the killfeed on vertical (`with_callout` in `edit.py`).
+
 ## Gun cam
 
 Clips can also be filmed by a free camera that follows you: beside the rifle, facing you, or circling you. In the timeline, select a clip and pick under Camera:
