@@ -3,26 +3,27 @@
 How MontCS screens are designed and built. A new screen, part or state starts here. If what you need is not
 here, add it here first, with the reason, in the same pull request. That way the next person finds it.
 
-The editor this describes is mocked up on a design canvas: the main editor, the editor while recording, the first
-run, and these foundations. The page today (`ui/`) is being moved to it. "From today's page" at the end lists what
-changes.
+The direction is **editorial**: the app reads like a magazine page about your video, not like a control panel. The
+design canvas shows it in four boards: the editor when ready, while recording, on first run, and these foundations.
+An earlier, denser "editor" pass sits on the canvas's second page for comparison. The page today (`ui/`) is being
+moved to the editorial design. "From today's page" at the end lists what changes.
 
-Contents: [Principles](#principles) · [Layout](#layout) · [Tokens](#tokens) · [Parts](#parts) · [States](#states) ·
-[Words](#words) · [Accessibility](#accessibility) · [The axe check](#the-axe-check) · [Making a change](#making-a-change) ·
+Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-sentence) · [Tokens](#tokens) ·
+[The signature](#the-signature) · [Parts](#parts) · [States](#states) · [Words](#words) ·
+[Accessibility](#accessibility) · [The axe check](#the-axe-check) · [Making a change](#making-a-change) ·
 [From today's page](#from-todays-page)
 
 ## Principles
 
-1. **Footage first.** Everything around the picture is graphite and quiet. The footage is the only colourful thing
-   on screen. Orange (signal) marks one of two things: the one thing to do next, or where you are (the selection,
-   the drop, progress).
-2. **One next step.** Every state says in plain words what is happening and what to do next. It has at most one
-   solid orange button. The person never has to guess which button matters.
-3. **Edit in place, set in the inspector.** You change the video on the timeline and the picture. The inspector
-   shows the settings of whatever is selected: the video, or the clip you clicked. Editing never opens a dialog.
-4. **Regions, not cards.** The window is a few fixed regions, split by 1px lines. Things inside a region sit on it
-   directly. Cards are only for choices that need a description (style cards) and for things that float (menus,
-   popovers, toasts).
+1. **Footage first.** Everything around the picture is warm ink and paper. The footage is the only strong colour on
+   screen. One accent colour, a single setting, marks where you are; by default it is paper, so the page stays black
+   and white.
+2. **Type leads.** A serif tells the story: the video, as a sentence. A plain sans does the work, and a mono counts.
+   Lines divide the page. Boxes are only for the picture and for things that float.
+3. **Say it as a sentence.** The video is described in one sentence, and its settings are words in it. More detail
+   is always one step further in, never all at once ([The sentence](#the-sentence)).
+4. **One next step.** Every state says in plain words what is happening and what to do next. It has at most one
+   paper button. Everything else is a word: text buttons, underlined words, links.
 5. **Every state is designed.** Each screen is drawn and built for each state in [States](#states), not only for
    the ready one.
 6. **No platform by default.** MontCS makes videos for TikTok, YouTube Shorts and others. Anything that belongs to
@@ -34,187 +35,236 @@ Contents: [Principles](#principles) · [Layout](#layout) · [Tokens](#tokens) ·
 
 ### The editor
 
-| Region | Size | Surface | Element | Holds |
-|---|---|---|---|---|
-| Top bar | 48px high | `bg-muted` | `<header>` with the window's `<h1>` | MontCS, Undo my changes · Library, Exports, Settings · **Export video** |
-| Viewer | the rest | `bg` (the stage) | `<main>` | a 40px bar (clip under the playhead, View menu), the picture(s), the transport (52px) |
-| Inspector | 340px wide | `bg-muted` | `<aside aria-labelledby>` | the selection's settings, under its next-step block |
-| Timeline | 220px high, full width | `bg-muted` | `<section aria-labelledby>` | a 40px bar (count, Add a spare clip, Reset transitions, key), the ruler, the Clips lane, the Song lane |
-| Status bar | 28px high | `bg-muted` | `<footer>`, its message in `role="status"` | what is running, its progress; the formats on the right |
+| Region | Size | Element | Holds |
+|---|---|---|---|
+| Masthead | 64px high | `<header>`, the signature as the `<h1>` | the signature, "Video No. 4" · Library, Exports, Settings as text buttons |
+| Stage | the rest of the width | `<main>` | the picture(s), then one row: the figure caption, and play, time, volume, View |
+| Column | 440px wide | `<aside aria-label="Your video">` | the kicker, the sentence, its choices, the standfirst, the paper button, More settings |
+| Timeline | 192px high, full width | `<section aria-labelledby>` | a 42px bar (count, Add a spare clip, Reset transitions, Key), the ruler, the Clips lane, the Song lane |
 
-- Regions are split by 1px `border-default` lines. A region has no outer padding wrapper, and nothing in it is
-  boxed again. The timeline goes edge to edge.
-- The viewer is the darkest surface, so the picture stands out. All other chrome is one surface, `bg-muted`.
-- Every format being exported shows at once. They sit side by side, fitted into the viewer, at their own shapes.
+- Everything is on one surface, ink. 1px rules split the regions. There are no padding wrappers or cards around
+  regions, and nothing in a region is boxed again.
+- There is no status bar. The column's kicker carries the state ("Ready to export · 1:04", "Recording · 42%").
+- Every format being exported shows at once. They sit side by side, fitted into the stage, at their own shapes.
   They never make the window or another region wider.
-- All timeline lanes share one time scale, the video's. The whole song, where the drop is picked, is shown in the
-  inspector's Song section.
+- The figure caption names the clip under the playhead in serif italic ("FIG. 4/12 Four kills with the M4A1-S,
+  Ancient, round 18"). It is the text alternative for the picture, which is a canvas.
+- All timeline lanes share one time scale, the video's. Lane labels are serif italic ("Clips", "Song").
+- The drop sits on the drop clip. Dragging the Song lane slides the song under the clips, a bar at a time; with the
+  lane focused, ← and → do the same.
 
 ### Window sizes
 
 - The default window is 1360×900 and the smallest is 720×560 (`src-tauri/tauri.conf.json`). Check every change at
   1360×900, 1920×1080 and 720×560.
-- Under 980px wide, the inspector narrows to 288px and the timeline key hides.
-- Under 760px, the inspector becomes a slideover, opened from an Inspector button in the top bar.
+- Under 1100px wide, the column narrows to 360px and the sentence drops to 38px.
+- Under 860px, the column moves under the stage, and the page scrolls above the timeline.
 
 ### Other surfaces
 
 | Surface | For | Never for |
 |---|---|---|
-| Slideover (`USlideover`, `sm:max-w-xl`) | managing things: Library (matches and clips), Exports, Settings | changing the video being edited |
+| A page of the column (More settings) | everything else about this video | app-wide options |
+| Slideover (`USlideover`, 560px, serif title) | managing things: Library (matches and clips), Exports, Settings | changing the video being edited |
 | Menu (`UDropdownMenu`) | options set rarely: View › Safe zones, Full screen | anything needed to finish a video |
-| Popover (`UPopover`) | short help and keys | settings (they go in the inspector) |
-| Toast (`UToast`) | results: an export is done, an update is ready | errors that need an action (those go in the next-step block) |
-| Small window (prompt, sign-in) | one question or one form, with one region and one primary button | more than one task |
+| Toast (`UToast`) | results: an export is done, an update is ready | errors that need an action (they go in the column) |
+| Small window (prompt, sign-in) | one question or one form: the signature, one sentence, one paper button | more than one task |
+
+## The sentence
+
+Settings come in three layers, each one step further in, in the same column. Nobody sees more than they asked for.
+
+1. **The sentence.** The video in one sentence, in the serif. Each underlined word is a setting.
+   - The video: "A **1:04** **Velocity** cut of **12 clips**, set to **Night Drive**." Length, look, clips, song.
+   - A clip, once clicked in the timeline, gets its own headline and sentence: "Four kills with the M4A1-S, on
+     Ancient, round 18." "It comes in with **a dissolve**, filmed **in first person**, with big kill messages
+     **off**." Transition in, camera, big kill messages. "← The whole video" goes back.
+2. **The choices.** A word opens its choices right under the sentence, below an accent rule. They push the rest down
+   and never float over it.
+   - One word is open at a time. Picking a choice applies it and closes the choices.
+   - There are two to six choices, one line each, with at most one more line of description.
+   - The list may end with one link further in: Speed, effects and transitions; Change your default in Settings;
+     Open the library.
+3. **More settings.** Everything else for this video, on one page of the column, with Done to go back: speed,
+   effects, transitions made from your clips, formats. Options for the app, such as the default length and running
+   in the background, stay in Settings.
+
+Rules:
+
+- A sentence has at most four words to change. They are values and nouns ("Velocity", "12 clips"), never verbs.
+- The sentence must read as plain English with every possible choice in it. Write the choices' wording for the
+  sentence: "a flash of white", not "White".
+- Where a new setting goes depends on how often it changes:
+  - in most videos: a word in a sentence;
+  - sometimes: More settings;
+  - rarely, or for one platform: a menu;
+  - for every video, once: Settings.
+- A setting lives in one layer only. Never repeat a word's choices in More settings.
 
 ## Tokens
 
-Tokens are Nuxt UI's CSS variables, set in `ui/app/assets/css/main.css`. Components use the Tailwind classes for
-them (`bg-muted`, `text-dimmed`, `border-default` and so on), never raw hex values or arbitrary pixel values.
-`main.css` is the only place a hex value appears. A new value goes there, under a name, and into this file.
+Tokens are Nuxt UI's CSS variables, set in `ui/app/assets/css/main.css`, with Tailwind's warm `stone` greys as the
+neutral. Components use their classes (`bg-default`, `text-muted`, `border-default` and so on), never raw hex values
+or arbitrary pixel values. `main.css` is the only place a hex value appears. A new value goes there, under a name,
+and into this file.
 
 ### Colour
 
-Contrast ratios are against the surface named. Text needs 4.5:1. An outline that is the only sign of a control
-or its state needs 3:1.
+Contrast ratios are against Ink. Text needs 4.5:1. An outline that is the only sign of a control or its state needs
+3:1.
 
-| Token | Class | Value | Use | On `bg-muted` |
+| Name | Variable | Value | Use | On Ink |
 |---|---|---|---|---|
-| `--ui-bg` | `bg-default` | #0c0c0e | the stage: under the picture | — |
-| `--ui-bg-muted` | `bg-muted` | #131316 | chrome: bars, inspector, timeline | — |
-| `--ui-bg-elevated` | `bg-elevated` | #16161a | fields, menus, popovers | — |
-| `--ui-bg-accented` | `bg-accented` | #232329 | hover, the chosen segment, count badges | — |
-| `--ui-border` | `border-default` | #222227 | lines between regions and groups | decoration |
-| `--ui-border-accented` | `border-accented` | #34343b | field edges (fields always show text) | decoration |
-| zinc-500 | `bg-zinc-500`, `ring-zinc-500` | #71717a | outlines that show state: switch track (off), checkbox | 3.84 |
-| `--ui-text-highlighted` | `text-highlighted` | #ffffff | titles, values, the time | 18.54 |
-| `--ui-text` | `text-default` | #e4e4e7 | body and control text | 14.61 |
-| `--ui-text-muted` | `text-muted` | #a1a1aa | labels, help, secondary text | 7.24 |
-| `--ui-text-dimmed` | `text-dimmed` | #85858f | asides. **Never on `bg-accented`** (4.28) | 5.08 |
-| primary (signal-500) | `bg-primary`, `text-primary` | #ff6a1a | see below. Text on it is black (7.33), never white (2.87) | 6.47 |
-| signal-400 | `text-signal-400` | #ff7f3d | small orange text | 7.38 |
-| error | `text-error` | red-400 | failures | 6.70 |
-| warning | `text-warning`, `color="warning"` | amber-400 | not enough clips, a choice that was overruled | 11.11 |
+| Ink | `--ui-bg` | #0d0d0c | the page and the stage | — |
+| Raised | `--ui-bg-elevated` | #151513 | menus, slideovers, timeline lanes | — |
+| Hover | `--ui-bg-accented` | #1f1e1b | a row under the pointer | — |
+| Rule | `--ui-border` | #2b2a26 | lines between parts | decoration |
+| Strong rule | `--ui-border-accented` | #3b3a35 | menu edges, dashed empty lanes | decoration |
+| Outline | `--color-outline` (in `@theme`: `border-outline`, `decoration-outline`) | #78746b | underlines under words, radios, the outline button | 4.18 |
+| Paper | `--ui-text-highlighted` | #f2eee6 | titles, the sentence, the paper button | 16.80 |
+| Text | `--ui-text` | #dcd8cf | body, the clip sentence | 13.67 |
+| Muted | `--ui-text-muted` | #a8a399 | kickers, standfirsts, labels, text buttons | 7.74 |
+| Dimmed | `--ui-text-dimmed` | #8c887f | asides only | 5.50 (4.72 on Hover) |
+| Error | `--ui-error` | #f0968c | failures | 8.75 |
+| Warning | `--ui-warning` | #e6c36a | not enough clips, a choice that was overruled | 11.46 |
 
-Orange is used only for:
+**The accent** is `primary`, defined as a full scale in `main.css`. It is used only for:
 
-- the one primary button;
+- the paper button;
 - the selection ring;
+- the rule over open choices;
 - the drop;
 - transitions made from your clips;
 - progress;
-- the focus ring;
-- "now" markers (REC, the current step).
+- "now" tags (REC, DROP);
+- radio and checkbox fills.
 
-It never decorates. Clip thumbnails without a picture use a dark tint per map, with white text (10:1 or more).
+It is Paper (#f2eee6) by default. It can be Cobalt (#9db0ff, 9.34), Lime (#c9ec6e, 14.54) or Rose (#f2a7b8, 10.18).
+Each takes ink text on it (9:1 or more). Orange is not used anywhere.
+
+Clip thumbnails without a picture use a dark tint per map, with paper text (8.9:1 or more). Transitions made from
+your clips are accent bars; ordinary cuts are Outline bars, so the two differ in lightness as well as colour.
 
 ### Type
 
-Geist for words. Geist Mono for numbers, times, sizes and small labels, with `tabular-nums` wherever numbers
-change.
-
-| Role | Size / weight | Classes |
+| Role | Face, size | Where |
 |---|---|---|
-| Empty-state title | 28 / 600, −0.02em | `text-[28px] font-semibold tracking-tight text-highlighted` |
-| Panel title (next step, clip) | 15 / 600 | `text-[15px] font-semibold text-highlighted` |
-| Body, controls, menu items | 13 / 400 | `text-[13px]` (the editor's base size) |
-| Help under a field, timeline key | 12 / 400 | `text-xs text-muted` |
-| Times and sizes | 13 or 11 mono | `font-mono tabular-nums` |
-| Section label | 11 mono, 500, caps, 0.08em | `font-mono text-[11px] font-medium tracking-[.08em] uppercase text-muted` |
+| Sentence (the video) | Instrument Serif 46, line 1.1, −0.01em | the column |
+| Headline (a clip, a page, an empty state) | Instrument Serif 38–46 | the column |
+| Clip sentence | Instrument Serif 25, line 1.3 | the column |
+| Figure caption, lane labels, asides | Instrument Serif italic 17–22 | the stage, the timeline, the column |
+| Standfirst | Geist 16, line 1.55, muted | under the sentence |
+| Controls, choices, links | Geist 14 (13 in bars) | everywhere |
+| Kicker | Geist Mono 11, caps, 0.14em, muted | above headlines, legends, FIG. |
+| Times and sizes | Geist Mono 13, `tabular-nums` | the transport, the ruler |
 
-Lines run 1.4 to 1.5. Text is never under 11px. Prose stays under 60 characters a line.
+- Instrument Serif is light and narrow, so it is never under 17px, and never used for controls or long text.
+- Serif headlines end with a full stop ("Add a song to start."). Kickers, buttons and labels do not.
+- Prose stays under 40 characters a line in the column, and under 60 elsewhere.
+- All four faces come from Google Fonts through `@nuxt/fonts`, which bundles them, so the app stays offline. All
+  are under the SIL Open Font License, listed in `THIRD_PARTY_NOTICES.txt`.
 
 ### Space, size, corners
 
-- Space is on a 4px grid: 4, 8, 12, 16, 24, 32, 48 (`1 2 3 4 6 8 12`).
-  - Regions pad 16.
-  - Rows in a group sit 8 to 12 apart.
-  - Groups sit 24 apart, or are split by a line with 14 to 16 above and below.
-- Control heights:
-  - 24: chips, and icon buttons inside them;
-  - 28: region bars;
-  - 32: the inspector and the top bar;
-  - 36: forms;
-  - 48: the top bar itself.
+- Space is on a 4px grid.
+  - The stage and the timeline pad 32 at the sides; the column pads 44.
+  - Within a group, items sit 8 to 14 apart. Between groups there is a rule, with 18 to 34 above and 14 to 18
+    below.
+- Sizes:
+  - the paper button is 46 high;
+  - the outline button is 44;
+  - text buttons are 28 to 32;
+  - the play button is 36 round.
 - Every click target is at least 24×24 (WCAG 2.5.8). A thin visual, such as a transition seam, gets an invisible
   24px-wide hit area.
-- Inspector field rows have a 92px label column and the control in the rest.
 - Corners:
-  - 4: clips, badges;
-  - 6 (`--ui-radius`): controls;
-  - 8: menus, popovers, segmented controls;
-  - 16: the vertical picture.
-- Shadows are only on things that float (menus, popovers, toasts) and under the picture.
+  - 2: tags;
+  - 3: clips;
+  - 4: buttons and the landscape picture;
+  - 6: the vertical picture and hover rows;
+  - 8: menus.
+- Shadows are only on things that float.
 
 ### Motion and icons
 
 - Colour and opacity change in 150ms. Nothing moves more than 200ms. Layout never animates while a video plays.
   With `prefers-reduced-motion`, nothing animates.
-- Icons are Lucide (`i-lucide-*`), 15 to 16px in controls, stroke 2. An icon-only button has an `aria-label` and
-  a tooltip with the same words. Add new icons to `icon.clientBundle.icons` in `nuxt.config.ts`: the app has no
-  icon server.
+- Words are preferred to icons: "Vol.", "View", "Library". Icons appear only where a word will not fit: play and
+  pause, full screen. Those are Lucide (`i-lucide-*`), with an `aria-label` and a tooltip with the same words.
+
+## The signature
+
+The wordmark is "MontCS" signed in one stroke, like a player's signature sticker.
+
+- It is set in Ms Madi, tilted 6° up, with ink strokes on a die-cut paper edge and a slight lift. Gold, without the
+  edge, is for special editions only.
+- It ships as an outlined SVG (`ui/app/assets/signature.svg`, and `signature-gold.svg`), never as typed text. The
+  edge is part of the drawing, not a filter.
+- It is at least 120px wide. It appears only in the masthead, the sign-in window and the prompt window, and nowhere
+  else: not in copy, not as decoration.
+- It is the window's `<h1>`, an image named "MontCS".
 
 ## Parts
 
 Use Nuxt UI components in these variants. Shared `ui` presets go in `ui/app/app.config.ts`, not in each use.
 
-| Part | Component | Variant | When |
+| Part | Component | Looks | When |
 |---|---|---|---|
-| Primary button | `UButton color="primary" variant="solid"` | black text, semibold | the one next step. A verb and its object: "Export video", "Record clips" |
-| Button | `UButton` (outline, neutral: the app default) | | other actions in a region |
-| Bar button | `UButton variant="ghost" size="sm"` | | in bars and section headers |
-| Icon button | ghost, square | `aria-label` and `UTooltip` | play, full screen, settings |
-| Field row | `<label for>`, then `USelect` or `UInput` | 32px, `bg-elevated` | inspector settings |
-| Section label | `<h3>` | the section label type | the inspector's groups |
-| Segmented | `URadioGroup` with the `segmented` preset | | two or three choices without descriptions (Style) |
-| Choice cards | `URadioGroup variant="card"` | | choices that need a description (Speed, in a slideover) |
-| Switch | `USwitch` with `label` and `description` | track off zinc-500 | on and off settings that apply at once |
-| Checkbox | `UCheckbox` | | several at once (Formats) |
-| Menu | `UDropdownMenu`, radio and checkbox items | | View: Safe zones, Full screen |
-| Chip | `UBadge variant="soft" color="neutral"` and a remove button | 24px | a view option that is on ("TikTok safe zones ×") |
-| Progress | `UProgress` with `aria-label` | | a job's progress, in the next-step block and the status bar |
-| Next-step block | inspector top, 16px padding, a line under | title 15/600, detail muted | the state in words; never a card |
+| Paper button | `UButton color="primary" variant="solid"` | accent fill, ink text, 46 high | the one next step. A verb and its object: "Export video", "Find song" |
+| Outline button | `UButton variant="outline"` | Outline edge, paper text, 44 | Done, and the rare second action on a page |
+| Text button | `UButton variant="link" color="neutral"` | muted; paper and underlined on hover | everything else: Library, Undo my changes, Leave out |
+| Word | a `<button>` in the sentence | underlined in Outline; in the accent while open | a setting ([The sentence](#the-sentence)) |
+| Choices | `URadioGroup` in a `fieldset` with a kicker `legend` | an accent rule above, rows that light on hover | under the sentence |
+| Kicker | `<p>` | mono caps, muted | above a headline; the state |
+| Rule | `USeparator` | 1px Rule | between regions and groups |
+| More link | text button | serif italic 22 and → | More settings, Speed, effects and transitions |
+| Menu | `UDropdownMenu`, radio items | Raised, Strong rule edge | View: Safe zones, Full screen |
+| Progress | `UProgress` with `aria-label`, size 2px | a rule that fills | a running job |
 
 Timeline parts are MontCS's own:
 
 - **Clip:** a `role="option"` button in a `role="listbox"`. Its name starts with its visible text ("2 kills, AK-47,
-  Dust2 round 3. Clip 1 of 12.").
+  Dust2 round 3. Clip 1 of 12."). When selected, it has an accent ring. A clip that is not recorded yet is
+  striped, with an Outline edge.
 - **Transition seam:** a 24px-wide button over the cut. Its name says the transition ("Transition into clip 4:
-  Dissolve, picked by you").
-- **Playhead and drop:** range inputs, with `aria-valuetext` given as times.
+  a dissolve, picked by you").
+- **Playhead:** a range input, with `aria-valuetext` given as times.
+- **Drop:** a range input on the Song lane, with `aria-valuetext` given as times.
+- **Tags** (DROP, REC): mono 10, accent fill, ink text.
 
 Platform safe zones are data, one entry per platform: name, boxes in per cent, labels. They live in
-`ui/app/utils/zones.ts`, so YouTube Shorts is one more entry when its numbers are known. The menu lists it as
-"Coming later" until then.
+`ui/app/utils/zones.ts`, so YouTube Shorts is one more entry when its numbers are known. Until then the View menu
+lists it as "Coming later". The overlay is paper at 16% with a dashed edge and a serif label ("TikTok covers
+this").
 
 ## States
 
-Every screen handles each of these. The next-step block and the status bar say the same thing in two lengths.
+Every screen handles each of these.
 
-| State | Next-step block (title) | Viewer | Status bar | Export |
+| State | Kicker | Headline or sentence | Standfirst | Paper button |
 |---|---|---|---|---|
-| Starting | Starting MontCS | empty | Starting | off |
+| Starting | Starting | MontCS is starting. | | none |
 | Not signed in | none: the sign-in window shows instead | | | |
-| No song | Add a song to start, with the song form | the three steps | Signed in. No matches yet. | off |
-| No matches | Get your matches, **Start** | the three steps, step 2 current | | off |
-| Working (fetching, recording, preparing) | the job, its detail, progress | the clip card ("Recording now", "Preparing the preview") | job · % · what comes next | off |
-| Not enough clips | Not enough clips for a video yet, warning progress, **Check for new matches** | the preview so far | | off |
-| Ready | Your 1:04 video is ready | the preview | Ready | **on** |
-| Exporting | Exporting, progress | the preview | Exporting · % | off |
-| A job failed | what did not work and what to do | unchanged | the failure, in `text-error` | as before |
-| Engine stopped | MontCS stopped working, **Restart** | empty | Stopped | off |
+| No song | Before your first video | Add a song to start. The song form follows. The stage shows the three steps | Your clips are cut to its beat… | Find song |
+| No matches | Before your first video | Get your matches. | what happens, and to close CS2 first | Start |
+| Working (fetching, recording, preparing) | Recording · 42% | Recording seven clips. | what CS2 is doing, then a 2px progress rule with "3 of 7" and the time left | none |
+| Not enough clips | Not enough clips yet | the sentence, with the length word in Warning | how many seconds are missing, and what to do | Check for new matches |
+| Ready | Ready to export · 1:04 | the sentence | Play it through, then export… | Export video |
+| Exporting | Exporting · 60% | the sentence | progress | none |
+| A job failed | Did not work | what did not work | what to do, in Error | the retry, if there is one |
+| Engine stopped | Stopped | MontCS stopped working. | | Restart |
 
-The primary button is on only when that action can run. A turned-off button has a `title` saying when it will turn
-on.
+While a job runs, the sentence still works. The paper button comes back when its action can run.
 
 ## Words
 
 - Plain words, second person, sentence case. Say what happens and what to do: "CS2 opens by itself, so close it
   first."
-- Use the same names everywhere: Clips, Song, Look, Length, Formats, Library, Exports, Settings, Big kill messages,
-  Safe zones.
+- In serif headlines, numbers under ten are words ("Four kills", "Recording seven clips."). Everywhere else they
+  are digits, and times are m:ss in mono.
+- Use the same names everywhere: Clips, Song, Look, Length, Formats, Library, Exports, Settings, More settings, Big
+  kill messages, Safe zones.
 - Buttons start with a verb. Never "OK", "Submit" or "Click here".
-- Give times as m:ss in mono, and sizes as 1080×1920.
 - An error says what happened, then what to do. A confirmation is only for something that cannot be undone, and
   it says what stays ("Your clips and videos stay here").
 - No exclamation marks, no jargon (render, encode, codec, FPS), and no platform names in general copy.
@@ -224,27 +274,26 @@ on.
 WCAG 2.2 AA:
 
 - **Structure.**
-  - Each window has one `<h1>`, landmarks as in [Layout](#layout), and headings in order (`h2` per region, `h3` per
-    inspector section).
-  - A heading that would only repeat what is visible may be visually hidden (`sr-only`), but it is not left out.
+  - Each window has one `<h1>` (the signature), landmarks as in [Layout](#layout), and headings in order.
+  - Where the sentence stands in for a heading, a visually hidden `h2` ("Your video") comes before it.
 - **Names.**
-  - Every control has a visible label or an `aria-label`.
-  - An accessible name contains the control's visible text (2.5.3): "Clips: 4 in this video, 2 spare. Change"
-    fails for a button that shows "4 clips"; "4 clips: change the clips" passes.
-  - Dialogs and menus have names.
-- **Keyboard.** Everything works without a mouse, with a 2px orange `:focus-visible` ring and a 2px gap. Keys:
+  - Every control has a visible label or an `aria-label`. An accessible name starts with, or contains, the
+    control's visible text (2.5.3).
+  - A word's name is the word, then what it changes: "Velocity: the look. Change it". It has `aria-expanded`, and
+    `aria-controls` pointing at its choices.
+  - Choices are native radios in a `fieldset` with a `legend`.
+  - Menus have names.
+- **Keyboard.** Everything works without a mouse, with a 2px paper `:focus-visible` ring and a 3px gap. Keys:
   - Space: play or pause;
   - F: full screen;
-  - Escape: close, or leave full screen;
-  - ← and →: on the ruler, move one second (with Shift, five); on the song, move the drop one bar;
+  - Escape: close a word's choices, a menu or full screen;
+  - ← and →: on the ruler, move one second (with Shift, five); on the Song lane, move the drop one bar;
   - on a clip: ← and → move the focus, and with Alt they move the clip.
 - **Contrast.** As in [Colour](#colour). Text over footage (safe zone labels, the big kill message) gets its own
   backing, because axe cannot measure text over a picture.
-- **The preview** is a canvas that axe cannot see into. The viewer bar names the clip under the playhead in text.
 - **Live text.**
-  - The status bar's `role="status"` announces jobs.
+  - The kicker is `role="status"`, and the standfirst is `aria-live="polite"`.
   - Progress is announced in steps (each clip, each quarter), not each percent.
-  - The next-step block is `aria-live="polite"`.
 - **Motion.** `prefers-reduced-motion` is respected. The interface never flashes. The Velocity flash belongs to
   the footage, so it shows only in the picture.
 
@@ -252,7 +301,7 @@ WCAG 2.2 AA:
 
 A pull request that touches `ui/` runs axe-core over the built page in each state, and fails on any violation.
 Hosted runners can do this: it needs no GPU, unlike the engine's tests. The check (`ui/a11y/` and the job below) is
-added with the move to the editor, and turned on once today's violations below are fixed.
+added with the move to the editorial design, and turned on once today's violations below are fixed.
 
 - **What runs:** Playwright with `@axe-core/playwright` against `ui/.output/public`.
   - A stand-in engine serves fixed state and drafts from `testdata/`.
@@ -264,7 +313,9 @@ added with the move to the editor, and turned on once today's violations below a
   - recording;
   - not enough clips;
   - ready;
-  - a clip selected;
+  - each word's choices open;
+  - a clip's sentence, with its choices open;
+  - More settings;
   - the View menu open, with safe zones on;
   - both formats;
   - each slideover (Library, Exports, Settings);
@@ -283,7 +334,7 @@ added with the move to the editor, and turned on once today's violations below a
   - 12px transition seams (targets must be at least 24px);
   - an unnamed clip popover dialog.
 
-  The mock-up passes with none in every state above that it covers.
+  The editorial mock-up passes with none in every state above that it covers.
 
 The job, once `ui/a11y/` exists:
 
@@ -303,7 +354,8 @@ The job, once `ui/a11y/` exists:
 ## Making a change
 
 1. **Find the pattern here.** If none fits, change this file in the same pull request and say why. A new colour,
-   size or part needs a reason that the existing ones cannot meet.
+   size or part needs a reason that the existing ones cannot meet. A new setting needs its layer
+   ([The sentence](#the-sentence)).
 2. **Draw every state** from [States](#states) that the change touches. Anything across regions is mocked up on
    the design canvas first.
 3. **Build with tokens and parts only.** No hex values or arbitrary pixel values in components. A one-off needs a
@@ -317,6 +369,7 @@ The job, once `ui/a11y/` exists:
 
 ```md
 - [ ] Follows DESIGN.md (or changes it, with the reason)
+- [ ] New settings are in the right layer: word, More settings, menu or Settings
 - [ ] Every state it touches, drawn and built
 - [ ] Tokens and parts only; no new hex or px values in components
 - [ ] axe: no violations; needs-review items looked at
@@ -326,17 +379,19 @@ The job, once `ui/a11y/` exists:
 
 ## From today's page
 
-| Today | In the editor |
+| Today | Editorial |
 |---|---|
-| The timeline in a bordered, padded card, inside a bordered, padded footer | a docked region, edge to edge, split by one line |
-| The "Show what TikTok covers" switch under the preview | View › Safe zones: Off, TikTok, YouTube Shorts (coming later), with a chip while one is on |
-| The summary sentence of buttons (length, look, clips, song) | the inspector's Video settings: Song, Look, Output (Length, Formats), Clips |
-| The next-step heading at 40px, and its button | the inspector's next-step block, with the status bar; Export video moves to the top bar |
-| The clip popover | the inspector's Clip view (Back to Video, or Escape) |
-| The waveform of the whole song over the clips | the song lane in video time; the whole song, to move the drop, in the inspector |
-| Sign out in the header | Settings › Account |
-| Formats under Look › More options | Output › Formats |
-| Seams 12px wide; progress bars and the popover without names | 24px seams; every progress bar and menu has a name |
+| Orange (signal) for actions and marks | one accent, Paper by default; no orange |
+| Geist only; "CS2 montage" in mono caps | Instrument Serif for the story, Geist for controls, Geist Mono for counts; the signature as the `<h1>` |
+| The summary sentence of buttons, each opening a slideover | the sentence, each word opening its choices under it; a clip gets its own sentence |
+| The next-step heading at 40px, and its button | the kicker, the sentence or headline, the standfirst and one paper button, in the column |
+| The clip popover | the clip's sentence in the column ("← The whole video") |
+| Look's slideover (style, speed, effects, transitions, formats) | the look word (style); everything else on the More settings page |
+| The timeline in a bordered, padded card, inside a bordered, padded footer | a docked region, edge to edge, split by one rule |
+| The waveform of the whole song over the clips | the Song lane in video time; dragging it moves the drop |
+| The "Show what TikTok covers" switch under the preview | View › Safe zones: Off, TikTok, YouTube Shorts (coming later) |
+| Header buttons with icons; Sign out in the header | text buttons: Library, Exports, Settings; Sign out in Settings › Account |
+| Seams 12px wide; progress bars and the popover without names | 24px seams; every progress bar, menu and set of choices has a name |
 
-Library, Exports and Settings stay as slideovers. The small prompt and sign-in windows keep their layout, with
-these tokens.
+Library, Exports and Settings stay as slideovers, restyled with these tokens. The small prompt and sign-in windows
+take the signature, one serif sentence and one paper button.
