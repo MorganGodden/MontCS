@@ -124,6 +124,32 @@ def test_callout():
             assert xs.min() >= (edit.W - 608) // 2 and xs.max() < (edit.W + 608) // 2  # inside the vertical crop
 
 
+def test_callout_replaces_killfeed():
+    """On vertical, a clip with big kill messages shows them instead of the small killfeed at the top, not as well."""
+    planes = [np.full((edit.H, edit.W), 90, np.uint8), *np.full((2, edit.H // 2, edit.W // 2), 128, np.uint8)]
+    planes[0][226:258, edit.FEED_RIGHT - 400:edit.FEED_RIGHT] = 30  # a dark row with a red outline
+    for y in (113, 128):
+        planes[2][y, edit.FEED_RIGHT // 2 - 200:edit.FEED_RIGHT // 2] = 200
+    image = np.concatenate([p.ravel() for p in planes])
+    preset, frames = edit.preset_without("velocity", ["zoom", "shake", "flash"]), edit.source_frames
+    edit.source_frames = lambda shot, preset, first, last: (image for _ in range(last - first))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            def seen(emphasis, t):
+                """Whether the row shows at the top, and large below the crosshair, t seconds after the kill."""
+                out, first = Path(tmp) / "shot.mp4", round((1 + t) * edit.OUT_FPS)
+                edit.render_shot({"times": [0, 1, 5], "emphasis": emphasis}, preset, first, first + 30, out, True)
+                raw = subprocess.run([csdm.FFMPEG, "-v", "error", "-i", str(out), "-frames:v", "1", "-pix_fmt", "gray",
+                                      "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+                middle = np.frombuffer(raw, np.uint8).reshape(1920, 1080)[:, 400:680].mean(axis=1)
+                return tuple(bool(middle[y] < middle[900] - 30) for y in (edit.FEED_Y + 24, edit.CALLOUT_TOP["vertical"] + 29))
+            assert seen(False, 0.5) == (True, False)
+            assert seen(True, 0.5) == (False, True)
+            assert seen(True, edit.CALLOUT + 0.1) == (False, False)  # nor does it come back after them
+    finally:
+        edit.source_frames = frames
+
+
 def test_on_screen():
     me = {"x": 0, "y": 0, "z": 0, "yaw": 90, "pitch": 0, "is ducking": 0}
     x, y, tall = moves.on_screen(me, {"x": 0, "y": 720, "z": 28})  # straight ahead, chest at eye height

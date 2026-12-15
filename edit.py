@@ -94,7 +94,8 @@ FEED_H = FEED_STEP * FEED_ROWS
 FEED_WIDTH, FEED_Y = 720, 250  # part of the row shown on vertical, and how far down (below TikTok's tabs)
 # A clip's kill messages made big ("emphasis", for kills that are hard to see, through smoke or a wall): after each
 # kill the player's killfeed rows pop up below the crosshair for CALLOUT seconds. Output pixels per killfeed pixel and
-# the top of the rows, per format. On vertical they stay clear of what TikTok covers. preview.js draws the same.
+# the top of the rows, per format. On vertical they stay clear of what TikTok covers, and the clip goes without the small
+# killfeed at the top, which would say the same twice. preview.js draws the same.
 CALLOUT, CALLOUT_SIZE, CALLOUT_TOP = 1.5, {"landscape": 2.0, "vertical": 1.8}, {"landscape": 640, "vertical": 1150}
 EMPHASIS_TAGS = ("wallbang", "smoke")  # clips with these kills are emphasised unless the person says otherwise
 
@@ -482,7 +483,11 @@ def render_shot(shot, preset, first, last, out, vertical, before=None):
                     image, showing = previous, before
                 image = put_back(image, mixed)
             frame = motion(image, shot, preset, first / OUT_FPS, k)
-            writer.stdin.write(with_callout(frame, *callout(showing, (first + k) / OUT_FPS), vertical) if feed else frame)
+            if feed:
+                frame = with_callout(frame, *callout(showing, (first + k) / OUT_FPS), vertical)
+                if showing.get("emphasis"):  # no small killfeed on vertical: empty its mask
+                    frame[(H + FEED_H) * W:(H + 2 * FEED_H) * W] = 0
+            writer.stdin.write(frame)
     finally:
         writer.stdin.close()
         failed = writer.wait()
