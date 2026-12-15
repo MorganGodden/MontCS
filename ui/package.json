@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "nuxt dev",
     "build": "nuxt generate",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "a11y": "nuxt generate && node a11y/check.mjs"
   },
   "dependencies": {
     "@iconify-json/lucide": "^1.2.165",
@@ -17,6 +18,8 @@
     "tailwindcss": "^4"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.1"
+    "@tauri-apps/cli": "^2.13.1",
+    "axe-core": "^4.14.1",
+    "playwright": "^1.66.0"
   }
 }

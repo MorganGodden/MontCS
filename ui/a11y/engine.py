@@ -1,0 +1,131 @@
+"""A stand-in for the engine (app.py), for the axe check: serves the built page and answers like the engine, in one
+of a few states (scenarios) that the check switches between with POST /scenario. No CS2, Steam, server or GPU.
+
+Run: python ui/a11y/engine.py ui/.output/public 8765
+"""
+import io
+import json
+import math
+import struct
+import sys
+import wave
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(sys.argv[1])
+PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
+PLANS = json.loads((Path(__file__).parents[2] / "testdata/plans.json").read_text())
+
+MAPS = ["de_dust2", "de_mirage", "de_inferno", "de_ancient", "de_nuke", "de_anubis"]
+WEAPONS = ["AK-47", "M4A1-S", "AWP", "Desert Eagle", "Galil AR", "USP-S"]
+KINDS = ["cut", "scope", "dissolve", "gun", "cut", "portal", "white", "cut"]
+SHOTS = []
+for i, s in enumerate(PLANS["preview"][0]["shots"][:8]):
+    kind = KINDS[i]
+    SHOTS.append({"id": f"c{i}", "times": s["times"], "source": s["source"], "length": s["length"], "drop": i == 1,
+                  "transition": None if kind in ("cut", "dissolve", "white") else [kind, 24], "camera": None, "parent": None,
+                  "curve": [0, 0], "steps": [[0, 0]] * 4 if kind in ("scope", "gun", "portal") else None, "radar": None,
+                  "video": f"c{i}", "kind": kind, "fits": ["cut", "dissolve", "white", "slide"] + ([kind] if kind not in ("cut", "dissolve", "white") else []),
+                  "emphasis": i == 3, "hold": 0})
+def clips(ready=True, used=()):
+    out = [{"id": f"c{i}", "demo": "m1", "map": MAPS[i % 6], "date": "2026-12-10", "round": 3 + i * 2, "kills": 2 + i % 3,
+            "weapons": [WEAPONS[i % 6]], "tags": ["headshot"] if i % 2 else [], "score": 10 - i, "used": f"c{i}" in used,
+            "reused": False, "seconds": 8, "recorded": True, "ready": ready, "failed": False} for i in range(len(SHOTS))]
+    out += [{"id": f"s{i}", "demo": "m1", "map": MAPS[(i + 2) % 6], "date": "2026-12-10", "round": 20 + i, "kills": 1 if i == 0 else 3,
+             "weapons": ["AWP" if i == 0 else "AK-47"], "tags": ["wallbang"] if i == 0 else ["2x headshot"], "score": 4 - i,
+             "used": False, "reused": i == 1, "seconds": 6, "recorded": i != 1, "ready": False, "failed": False} for i in range(2)]
+    return out
+BASE = {
+    "matches": [{"id": "m1", "map": "de_dust2", "date": "2026-12-10"}], "songs": [{"id": "s1", "name": "Night Drive", "file": "s1.wav", "uses": 2},
+                                                                             {"id": "s2", "name": "Low Light (Official Video)", "file": "s2.wav", "uses": 0}],
+    "videos": [{"name": "2026-12-09 21.14.05 velocity", "song": "s1", "seconds": 64, "published": False, "clips": ["c0"],
+                "files": {"2026-12-09 21.14.05 velocity-vertical.mp4": 61_000_000}}],
+    "jobs": [], "sizes": [10, 25, 50], "links": True, "licensed": True, "minimum": 61, "maximum": 90, "lengths": [30, 45, 61, 90, 120, 180],
+    "effects": {"speed": "Speed changes", "shutter": "Motion blur", "zoom": "Zoom on kills", "shake": "Shake on kills", "flash": "White flashes",
+                "transitions": "Transitions", "color": "Colour grade", "vignette": "Dark corners", "shots": "Gunshot sounds", "guncam": "Gun cam on the drop"},
+    "moves": {"scope": "Through the scope", "portal": "Victim portal", "dive": "Target dive", "gun": "Gun stays", "burn": "Muzzle burn"},
+    "ordinary": {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White flash", "slide": "Slide"},
+    "shapes": {"pov": "First person", "whole": "Gun cam"}, "angles": {"rifle": "Beside the rifle", "face": "Facing the player"},
+    "styles": {"velocity": ["speed", "shutter", "zoom", "shake", "flash", "transitions", "color", "shots"], "cinematic": ["speed", "shutter", "transitions", "color", "vignette"]},
+}
+start, end = SHOTS[0]["times"][0], SHOTS[-1]["times"][-1]
+DRAFT = {"song": "s1", "style": "velocity", "seconds": round(end - start, 2), "minimum": 61, "maximum": 90, "problem": "", "shots": SHOTS,
+         "spare": ["s0", "s1"], "missing": 0, "record_seconds": 0, "hold": ["gun", "portal", "scope"],
+         "preset": {"timing": "snap", "shots": 0, "zoom": 0, "shake": 0, "flash": 0, "color": "", "vignette": "", "killfeed": True}}
+RECORDING = {"id": 7, "kind": "start", "label": "Recording clips", "state": "running", "text": "Recording clip 3 of 7", "fraction": 0.42}
+SCENARIOS = {
+    "first-run": dict(BASE, songs=[], matches=[], videos=[], clips=[]),
+    "matches": dict(BASE, matches=[], videos=[], clips=[]),
+    "recording": dict(BASE, clips=clips(ready=False), jobs=[RECORDING]),
+    "short": dict(BASE, clips=clips()),
+    "ready": dict(BASE, clips=clips()),
+    "signed-out": dict(BASE, licensed=False, clips=[]),
+}
+scenario = "ready"
+
+SONG = {"beats": [i * 0.5 for i in range(400)], "bars": list(range(0, 400, 4)), "duration": 200, "drop": 120,
+        "peaks": [abs(math.sin(i / 7)) * 0.8 + 0.1 for i in range(1000)]}
+def wav():
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+        w.writeframes(b"".join(struct.pack("<h", int(2000 * math.sin(i / 8))) for i in range(8000 * 30)))
+    return out.getvalue()
+WAV = wav()
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(ROOT), **k)
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, body, kind="application/json", status=200):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/state":
+            return self.answer(SCENARIOS[scenario])
+        if path == "/license":
+            return self.answer({"licensed": SCENARIOS[scenario]["licensed"], "why": ""})
+        if path.startswith("/song/"):
+            return self.answer(SONG)
+        if path.startswith("/files/music/"):
+            return self.answer(WAV, "audio/wav")
+        if path.startswith("/files/"):
+            return self.answer({"error": "not here"}, status=404)
+        if "." not in path.rsplit("/", 1)[-1]:  # the page is one file: every route is index.html
+            self.path = "/index.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        global scenario
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}")
+        path = self.path.split("?")[0]
+        if path == "/scenario":
+            scenario = body["name"]
+            return self.answer({"ok": True})
+        if path == "/draft":
+            s = SCENARIOS[scenario]
+            if not s["songs"]:
+                return self.answer({"error": "Add a song first"}, status=400)
+            if not s["clips"]:
+                return self.answer({"error": "You have no unused clips."}, status=400)
+            want = body.get("seconds") or 61
+            draft = dict(DRAFT, minimum=want, maximum=round(want * 90 / 61), style=body.get("style") or "velocity")
+            if scenario == "short":
+                draft["problem"] = f"You are {round(want - draft['seconds'])} seconds of clips short of a one-minute video."
+            return self.answer(draft)
+        return self.answer({"ok": True})
+
+
+ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
