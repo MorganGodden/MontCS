@@ -18,7 +18,7 @@ The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts th
 
 ### License and server
 
-Videos are planned on the MontCS server (a private repo): the app sends what the planner needs to know about your usable clips (no files) and the beats of your songs, and renders the plan it gets back. `remote.py` is the only part that talks to it. It needs a license key, entered once per PC, and an internet connection to plan. Recording, previews and exports of planned videos are done here.
+Videos are planned on the MontCS server (a private repo): the app sends what the planner needs to know about your usable clips (no files) and the beats of your songs, and renders the plan it gets back. `remote.py` is the only part that talks to it. It needs a license key, entered once per PC in a small sign-in window that MontCS shows instead of its main one until then (and again after signing out, or when the server stops taking the key), and an internet connection to plan. Recording, previews and exports of planned videos are done here.
 
 For development, run a server from its repo (see its README), make yourself a key there with `python -m montcs_server.admin free "me"`, and start the window with `MONTCS_SERVER=http://127.0.0.1:8000 npm --prefix ui exec -- tauri dev`.
 

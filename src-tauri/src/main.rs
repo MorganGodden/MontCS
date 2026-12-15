@@ -3,6 +3,7 @@
 //
 // It can stay in the background: closing the window then only hides it, and a tray icon brings it back. The engine
 // says when the player closes CS2, and the shell asks in a small window whether to record their highlights.
+// Until this PC is signed in, a small sign-in window takes the main window's place.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::ffi::CString;
@@ -134,11 +135,46 @@ fn watch_engine(app: AppHandle, mut child: Child) {
     });
 }
 
+/// Brings the main window forward, or the sign-in window while this PC is not signed in.
 fn show_main(app: &AppHandle) {
+    if !has_license(app) {
+        return open_sign_in(app);
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+/// Whether this PC has a license key, as the engine keeps it (remote.py). Whether the key still works only the server
+/// knows: when it does not, the engine forgets it and the main page asks for the sign-in window (sign_in).
+fn has_license(app: &AppHandle) -> bool {
+    data_dir(app).is_ok_and(|dir| dir.join("license.json").is_file())
+}
+
+/// The small window for the license key, in place of the main one. The page shows it when its window is "sign-in".
+fn open_sign_in(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+    if let Some(window) = app.get_webview_window("sign-in") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+    let made = WebviewWindowBuilder::new(app, "sign-in", WebviewUrl::default())
+        .title("Sign in to MontCS")
+        .inner_size(480.0, 340.0)
+        .resizable(false)
+        .maximizable(false)
+        .center()
+        .background_color(Color(12, 12, 14, 255))
+        .disable_drag_drop_handler()
+        .build();
+    if let Err(error) = made {
+        log::error!("could not open the sign-in window: {error}");
     }
 }
 
@@ -264,6 +300,20 @@ fn set_settings(
     Ok(settings(app, prefs))
 }
 
+/// The main page found that this PC is not signed in (any more): the sign-in window takes its place.
+#[tauri::command]
+fn sign_in(app: AppHandle) {
+    open_sign_in(&app);
+}
+
+/// The sign-in window's key worked: the main window takes its place, and its page looks again.
+#[tauri::command]
+fn signed_in(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    show_main(&app);
+    app.emit_to("main", "signed-in", ()).map_err(|e| e.to_string())?;
+    window.destroy().map_err(|e| e.to_string())
+}
+
 /// The prompt's answer: "record" brings the main window and has it start, "never" stops these questions, anything
 /// else only closes the prompt.
 #[tauri::command]
@@ -290,7 +340,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::Builder::new().arg(BACKGROUND_ARG).build())
         .manage(Engine::default())
         .manage(Prefs::default())
-        .invoke_handler(tauri::generate_handler![engine, save_video, settings, set_settings, answer_prompt])
+        .invoke_handler(tauri::generate_handler![engine, save_video, settings, set_settings, answer_prompt, sign_in, signed_in])
         .setup(|app| {
             // Only builds given the signing key's public half and the update address (by CI, through --config) update.
             if app.config().plugins.0.contains_key("updater") {
@@ -303,7 +353,7 @@ fn main() {
             } else {
                 log::warn!("no tray icon: libayatana-appindicator3 is not installed");
             }
-            // the window starts hidden (tauri.conf.json); a start at login leaves it so
+            // the window starts hidden (tauri.conf.json); a start at login leaves it so. Not signed in: the sign-in window.
             if !std::env::args().any(|arg| arg == BACKGROUND_ARG) {
                 show_main(&handle);
             }
@@ -313,15 +363,21 @@ fn main() {
         })
         .on_window_event(|window, event| {
             let WindowEvent::CloseRequested { api, .. } = event else { return };
-            if window.label() != "main" {
-                return;
-            }
             let app = window.app_handle();
-            if app.state::<Prefs>().0.lock().unwrap().background {
-                api.prevent_close();
-                let _ = window.hide();
-            } else if let Some(prompt) = app.get_webview_window("prompt") {
-                let _ = prompt.destroy(); // MontCS closes with its window; an open prompt would keep it running
+            let background = app.state::<Prefs>().0.lock().unwrap().background;
+            match window.label() {
+                "main" if background => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                "main" => {
+                    if let Some(prompt) = app.get_webview_window("prompt") {
+                        let _ = prompt.destroy(); // MontCS closes with its window; an open prompt would keep it running
+                    }
+                }
+                // Closed without signing in: as when the main window is closed, which is hidden behind it meanwhile.
+                "sign-in" if !background => app.exit(0),
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
