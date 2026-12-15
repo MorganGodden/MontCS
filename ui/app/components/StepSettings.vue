@@ -4,7 +4,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { exit } from '@tauri-apps/plugin-process'
 
 type Settings = { background: boolean, ask: boolean, autostart: boolean | null }  // autostart: null when unknown
-const { state, act } = useMontage()
+const { state, act, length, lengthName, setDefaultLength } = useMontage()
+// The default video length is the page's own setting (kept in localStorage), so it is there without the shell too.
+const lengths = computed(() => (state.value?.lengths ?? []).map((s: number) => ({ value: s, label: lengthName(s) })))
+const defaultLength = computed({ get: () => length.value ?? state.value?.minimum, set: (s: number) => setDefaultLength(s === state.value?.minimum ? null : s) })
 const now = ref<Settings | null>(null)
 onMounted(() => act(async () => { now.value = await invoke<Settings>('settings') }))
 const change = (key: keyof Settings, on: boolean) => act(async () => { now.value = await invoke<Settings>('set_settings', { [key]: on }) })
@@ -18,6 +21,11 @@ const quit = () => act(async () => {
 </script>
 
 <template>
+  <div v-if="state" class="mb-6 grid gap-1.5 border-b border-default pb-6">
+    <span id="length-label" class="text-sm font-medium text-highlighted">How long a video is</span>
+    <USelect v-model="defaultLength" :items="lengths" aria-labelledby="length-label" aria-describedby="length-help" class="w-56" />
+    <span id="length-help" class="text-sm text-muted">At least this long: MontCS adds clips until it is. To change it for one video, click its length in the sentence that describes it.</span>
+  </div>
   <div v-if="now" class="space-y-6">
     <USwitch
       :model-value="now.ask" label="Ask to record my highlights when I close CS2"

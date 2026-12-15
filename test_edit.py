@@ -433,6 +433,20 @@ def test_remote():
             remote.SERVER, remote.LICENSE, remote.token = saved
             remote.answers.clear()
 
+def test_lengths():
+    """The lengths offered are ones the planner takes, and how long is too long follows the one chosen."""
+    import app
+    assert edit.MIN_SECONDS in edit.LENGTHS and all(edit.SHORTEST_VIDEO <= s <= edit.LONGEST_VIDEO for s in edit.LENGTHS)
+    assert [app.length_words(s) for s in (edit.MIN_SECONDS, 45, 120)] == ["one-minute", "45-second", "2-minute"]
+    assert edit.longest(edit.MIN_SECONDS) == edit.MAX_SECONDS and edit.longest(30) == 44 and edit.longest(180) == 266
+    for wrong in (5, 3600, 60.0, True, "60"):
+        try:
+            app.choose({"seconds": wrong})
+            raise AssertionError(f"took {wrong!r} seconds")
+        except ValueError as error:
+            assert "seconds" in str(error)
+
+
 def test_tidy_beats():
     true = 0.31 + np.arange(200) * 60 / 88
     heard = np.delete(np.round(true / 0.02) * 0.02, [50, 51, 120])  # 20 ms steps, three missed beats

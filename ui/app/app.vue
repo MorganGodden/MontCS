@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
-const { state, draft, songInfo, choice, openStep, connect, offerUpdate, refresh, take, api, act } = useMontage()
+const { state, draft, songInfo, choice, openStep, connect, offerUpdate, refresh, take, api, act, lengthName } = useMontage()
 // The shell also opens this page in small windows of their own: one asks, after CS2 closes, whether to record
 // highlights (label "prompt"), one takes the license key while this PC is not signed in ("sign-in").
 const label = (() => { try { return getCurrentWindow().label } catch { return 'main' } })()
@@ -24,8 +24,9 @@ const panels = computed(() => {
     music: { title: 'Song', now: d ? songTitle(s.songs.find((x: any) => x.id === d.song)?.name ?? '') + (choice.song ? '' : ' · picked for you') : 'None yet' },
     clips: { title: 'Clips', now: d?.shots.length ? `${d.shots.length} in this video, ${free - d.shots.length} spare` : plural(free, 'clip') },
     look: { title: 'Look', now: look.value },
+    length: { title: 'Length', now: d ? (d.minimum === s.minimum ? 'Over a minute' : `At least ${lengthName(d.minimum).toLowerCase()}`) + (choice.seconds == null ? ', your default' : ', this video only') : '' },
     finished: { title: 'Exports', now: plural(s.videos.length, 'video') },
-    settings: { title: 'Settings', now: 'MontCS can wait in the background and ask after you play' },
+    settings: { title: 'Settings', now: 'How long videos are, and MontCS waiting in the background' },
   } as Record<string, { title: string, now: string }>
 })
 const panel = computed(() => openStep.value ? panels.value[openStep.value] : undefined)
@@ -95,7 +96,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
             <div v-else-if="state && !state.songs.length" class="mt-8 border-t border-default pt-6"><StepSong /></div>
             <p v-else-if="state" class="mt-8 max-w-[40ch] border-t border-default pt-6 text-xl leading-[1.6] tracking-tight text-pretty text-dimmed max-md:text-lg">
               <template v-if="draft?.shots.length">
-                A <span class="font-medium text-highlighted tabular-nums">{{ clock(draft.seconds) }}</span>{{ ' ' }}
+                A <button :class="[word, 'tabular-nums']" aria-haspopup="dialog" :aria-label="`Length: ${clock(draft.seconds)}, ${panels.length!.now.toLowerCase()}. Change`" @click="openStep = 'length'">{{ clock(draft.seconds) }}</button>{{ ' ' }}
                 <button :class="word" aria-haspopup="dialog" :aria-label="`Look: ${look}. Change`" @click="openStep = 'look'">{{ look.split(',')[0] }}</button> cut of{{ ' ' }}
                 <button :class="word" aria-haspopup="dialog" :aria-label="`Clips: ${panels.clips!.now}. Change`" @click="openStep = 'clips'">{{ plural(draft.shots.length, 'clip') }}</button> set to{{ ' ' }}
                 <button :class="word" aria-haspopup="dialog" :aria-label="`Song: ${panels.music!.now}. Change`" @click="openStep = 'music'">{{ songTitle(state.songs.find((x: any) => x.id === draft.song)?.name ?? '') }}</button>.
@@ -111,6 +112,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
                 <StepSong v-if="openStep === 'music'" />
                 <StepClips v-else-if="openStep === 'clips'" />
                 <StepLook v-else-if="openStep === 'look'" />
+                <StepLength v-else-if="openStep === 'length'" />
                 <FinishedVideos v-else-if="openStep === 'finished'" />
                 <StepSettings v-else-if="openStep === 'settings'" />
               </template>

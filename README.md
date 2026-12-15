@@ -1,6 +1,6 @@
 # MontCS
 
-Turns your CS2 matches into vertical videos of at least a minute, cut to the beat of a song, for TikTok and similar.
+Turns your CS2 matches into vertical videos of at least a minute (or the length you choose), cut to the beat of a song, for TikTok and similar.
 
 ## Set up (Linux, native CS2)
 
@@ -56,7 +56,8 @@ Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). 
 
 - Only moments with 2 or more kills within 6 seconds of each other, plus single wallbang and smoke kills (`find_clips` in `csdm.py`).
 - A video needs at least 61 seconds of these and stops at the first point past that, so spare clips are kept for the next one. Nothing is stretched or repeated to get there (`MIN_SECONDS` in `edit.py`).
-- Clips are used up once you tick their video as published, or free again when you untick or delete it. Clips in unpublished videos can be reused, but only when fresh ones are not enough for a minute. Each video's clips are listed in the `.json` file next to it in `data/out`.
+- Settings changes that default (30 seconds to 3 minutes, `LENGTHS` in `edit.py`; the page keeps your choice). To change it for one video, click its length in the sentence that describes it; the next video goes back to your default. The planner takes 15 seconds to 10 minutes (`seconds` in what it is sent).
+- Clips are used up once you tick their video as published, or free again when you untick or delete it. Clips in unpublished videos can be reused, but only when fresh ones are not enough for the length. Each video's clips are listed in the `.json` file next to it in `data/out`.
 
 ## Transitions made from your clips
 
