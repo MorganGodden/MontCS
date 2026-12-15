@@ -119,9 +119,10 @@ async function plan() {
   if (next?.shots.length) {
     const file = state.value.songs.find((s: any) => s.id === next.song).file
     // The preview finds a shot's small copies by its id: give it the ones to play (video), gun cam or first person.
+    // That is not a clip's id any more, so whether the clip is ready goes by the id in the draft.
     const ready = new Set(state.value.clips.filter((c: any) => c.ready).map((c: any) => c.id))
     const shots = next.shots.map((s: any) => ({ ...s, id: s.video ?? s.id }))
-    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)))
+    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(next.shots[i].id)?.id)).map((s: any) => s.id)))
   } else if (preview.value?.playing) preview.value.pause()
   if (!next?.shots.some((s: any) => s.id === selected.value)) selected.value = null
 }
