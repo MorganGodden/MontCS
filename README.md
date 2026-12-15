@@ -43,7 +43,7 @@ To publish a release, put the AppImage and its `.sig` in the server's `releases/
 2. Press the red button. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
 3. Play the preview, change what you like, export.
 
-The preview shows every format you export (Look, More options), side by side when that is both; the vertical one is as tall as the window allows. Each has a full screen button in its corner (or double-click it; Space plays, Escape leaves). The volume goes in 1% steps, starts at 10% and stays where you leave it.
+The preview shows every format you export (Look, More options), one above the other when that is both; the vertical one alone is as tall as the window allows, and both together take the same height and no more width. Each has a full screen button in its corner (or double-click it; Space plays, Escape leaves). The volume goes in 1% steps, starts at 10% and stays where you leave it.
 
 ## In the background
 

@@ -4,7 +4,7 @@ import { Preview } from '~/utils/preview'
 const { draft, choice, time, span, playState, clip, preview, volume } = useMontage()
 const tall = useTemplateRef<any>('tall'), wide = useTemplateRef<any>('wide')
 const showZones = ref(false)
-// every format the export makes is shown, side by side
+// every format the export makes is shown, one above the other
 const shows = (format: string) => choice.formats.includes(format)
 const both = computed(() => shows('vertical') && shows('landscape'))
 
@@ -36,7 +36,7 @@ const card = computed(() => {
 
 <template>
   <section aria-label="Preview" class="stage md:sticky md:top-8" :class="{ both, zones: shows('vertical') }">
-    <div class="flex flex-wrap items-start justify-center gap-4">
+    <div class="flex flex-col items-center gap-4">
       <PreviewScreen v-show="shows('vertical')" ref="tall" format="vertical" :card :zones="showZones" class="vertical" />
       <PreviewScreen v-show="shows('landscape')" ref="wide" format="landscape" :card class="landscape" />
     </div>
@@ -56,12 +56,11 @@ const card = computed(() => {
 .stage.zones { --tall: calc(100cqh - 10rem); }  /* and the TikTok switch */
 .vertical { width: min(var(--tall) * 9 / 16, var(--room)); }
 .landscape { width: min(var(--tall) * 16 / 9, var(--room), 48rem); }
-/* Both: the vertical one as tall as before if that leaves the landscape one 12rem, the landscape one in the rest. */
-.both { --narrow: min(var(--tall) * 9 / 16, var(--room) - 13rem); }
-.both .vertical { width: var(--narrow); }
-.both .landscape { width: min(var(--room) - var(--narrow) - 1rem, var(--tall) * 16 / 9, 48rem); }
+/* Both: one above the other, equally wide, and together (with the 1rem between them) as tall as the vertical one
+   alone. 16/9 + 9/16 = 337/144 heights per width. So the column is never wider than with the vertical one alone. */
+.both .vertical, .both .landscape { width: min((var(--tall) - 1rem) * 144 / 337, var(--room)); }
 @media (width < 48rem) {  /* one column, the pictures under the steps */
-  .vertical, .both .vertical { width: min(100%, 18.75rem); }
-  .landscape, .both .landscape { width: 100%; }
+  .vertical, .both .vertical, .both .landscape { width: min(100%, 18.75rem); }
+  .landscape { width: 100%; }
 }
 </style>
