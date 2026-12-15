@@ -1,22 +1,72 @@
 // The MontCS window. It starts the engine (app.py, frozen in releases), tells the page where it answers, and stops
 // it by closing its stdin: the engine then finishes a running job, which puts the user's CS2 settings back, and exits.
+//
+// It can stay in the background: closing the window then only hides it, and a tray icon brings it back. The engine
+// says when the player closes CS2, and the shell asks in a small window whether to record their highlights.
+// Until this PC is signed in, a small sign-in window takes the main window's place.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::ffi::CString;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::webview::Color;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
+
+/// What a login start passes, so the window stays hidden until it is needed.
+const BACKGROUND_ARG: &str = "--background";
 
 #[derive(Default)]
 struct Engine {
     child: Mutex<Option<Child>>,
     ready: Mutex<Option<Value>>, // {url, token} once it has said so
     quitting: AtomicBool,
+}
+
+/// The person's choices about running in the background, kept in the app's config folder.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    background: bool, // closing the window keeps MontCS running
+    ask: bool,        // ask to record highlights when the player closes CS2
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { background: true, ask: true }
+    }
+}
+
+#[derive(Default)]
+struct Prefs(Mutex<Settings>);
+
+fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json"))
+}
+
+fn load_settings(app: &AppHandle) -> Settings {
+    let text = settings_file(app).and_then(|f| std::fs::read_to_string(f).map_err(|e| e.to_string()));
+    text.ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_settings(app: &AppHandle, settings: &Settings) -> Result<(), String> {
+    let file = settings_file(app)?;
+    let saved = (|| {
+        std::fs::create_dir_all(file.parent().expect("a folder"))?;
+        let part = file.with_extension("json.part");
+        std::fs::write(&part, serde_json::to_vec_pretty(settings)?)?;
+        std::fs::rename(part, &file) // whole or not at all
+    })();
+    saved.map_err(|e: std::io::Error| format!("Could not save the settings: {e}"))
 }
 
 /// Where the user's demos, clips and videos live. In development: the checkout's data/, as before.
@@ -52,7 +102,7 @@ fn start_engine(app: &AppHandle) -> Result<Child, String> {
         .map_err(|e| format!("Could not start the engine: {e}"))
 }
 
-/// Reads the engine's READY line, then passes everything else it prints on to the log.
+/// Reads the engine's READY line, then acts on the events it prints ({"event": ...}) and logs everything else.
 fn watch_engine(app: AppHandle, mut child: Child) {
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -72,7 +122,10 @@ fn watch_engine(app: AppHandle, mut child: Child) {
             other => log::error!(target: "engine", "no READY line: {other:?}"),
         }
         for line in lines {
-            log::info!(target: "engine", "{line}");
+            match serde_json::from_str::<Value>(&line) {
+                Ok(said) if said["event"] == "cs2-closed" => ask_to_record(&app),
+                _ => log::info!(target: "engine", "{line}"),
+            }
         }
         // stdout closed: the engine has stopped
         if !app.state::<Engine>().quitting.load(Ordering::SeqCst) {
@@ -80,6 +133,107 @@ fn watch_engine(app: AppHandle, mut child: Child) {
             let _ = app.emit("engine-exit", ());
         }
     });
+}
+
+/// Brings the main window forward, or the sign-in window while this PC is not signed in.
+fn show_main(app: &AppHandle) {
+    if !has_license(app) {
+        return open_sign_in(app);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Whether this PC has a license key, as the engine keeps it (remote.py). Whether the key still works only the server
+/// knows: when it does not, the engine forgets it and the main page asks for the sign-in window (sign_in).
+fn has_license(app: &AppHandle) -> bool {
+    data_dir(app).is_ok_and(|dir| dir.join("license.json").is_file())
+}
+
+/// The small window for the license key, in place of the main one. The page shows it when its window is "sign-in".
+fn open_sign_in(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+    if let Some(window) = app.get_webview_window("sign-in") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+    let made = WebviewWindowBuilder::new(app, "sign-in", WebviewUrl::default())
+        .title("Sign in to MontCS")
+        .inner_size(480.0, 340.0)
+        .resizable(false)
+        .maximizable(false)
+        .center()
+        .background_color(Color(12, 12, 14, 255))
+        .disable_drag_drop_handler()
+        .build();
+    if let Err(error) = made {
+        log::error!("could not open the sign-in window: {error}");
+    }
+}
+
+/// The player closed CS2 (not one of the engine's recordings): offer to record their highlights, in a small window of
+/// its own, so the main one can stay hidden. The page shows the question when its window is called "prompt".
+fn ask_to_record(app: &AppHandle) {
+    if !app.state::<Prefs>().0.lock().unwrap().ask {
+        return;
+    }
+    if let Some(prompt) = app.get_webview_window("prompt") {
+        let _ = prompt.set_focus();
+        return;
+    }
+    let made = WebviewWindowBuilder::new(app, "prompt", WebviewUrl::default())
+        .title("MontCS")
+        .inner_size(460.0, 210.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .center()
+        .background_color(Color(12, 12, 14, 255))
+        .disable_drag_drop_handler()
+        .build();
+    if let Err(error) = made {
+        log::error!("could not ask to record highlights: {error}");
+    }
+}
+
+/// Whether a tray icon can be shown. It needs libayatana-appindicator3 (or libappindicator3), and building one without
+/// it panics; without one, MontCS still runs in the background, and opening it again shows the window.
+fn tray_available() -> bool {
+    ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].iter().any(|name| {
+        let name = CString::new(*name).expect("no NUL");
+        // SAFETY: loading and unloading a library by name; nothing of it is called here
+        unsafe {
+            let handle = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            !handle.is_null() && libc::dlclose(handle) == 0
+        }
+    })
+}
+
+fn add_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open MontCS", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit MontCS", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("MontCS")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "quit" => app.exit(0), // RunEvent::ExitRequested stops the engine first
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
 }
 
 /// Where the engine answers and its token, once it is ready.
@@ -117,29 +271,114 @@ async fn save_video(app: AppHandle, name: String) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The background settings, and whether MontCS starts at login (null when that cannot be read).
+#[tauri::command]
+fn settings(app: AppHandle, prefs: tauri::State<'_, Prefs>) -> Value {
+    let now = prefs.0.lock().unwrap().clone();
+    json!({"background": now.background, "ask": now.ask, "autostart": app.autolaunch().is_enabled().ok()})
+}
+
+/// Changes the settings given; returns them all, as settings() does.
+#[tauri::command]
+fn set_settings(
+    app: AppHandle,
+    prefs: tauri::State<'_, Prefs>,
+    background: Option<bool>,
+    ask: Option<bool>,
+    autostart: Option<bool>,
+) -> Result<Value, String> {
+    if let Some(on) = autostart {
+        let launch = app.autolaunch();
+        if on { launch.enable() } else { launch.disable() }.map_err(|e| format!("Could not change starting at login: {e}"))?;
+    }
+    {
+        let mut now = prefs.0.lock().unwrap();
+        now.background = background.unwrap_or(now.background);
+        now.ask = ask.unwrap_or(now.ask);
+        save_settings(&app, &now)?;
+    }
+    Ok(settings(app, prefs))
+}
+
+/// The main page found that this PC is not signed in (any more): the sign-in window takes its place.
+#[tauri::command]
+fn sign_in(app: AppHandle) {
+    open_sign_in(&app);
+}
+
+/// The sign-in window's key worked: the main window takes its place, and its page looks again.
+#[tauri::command]
+fn signed_in(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    show_main(&app);
+    app.emit_to("main", "signed-in", ()).map_err(|e| e.to_string())?;
+    window.destroy().map_err(|e| e.to_string())
+}
+
+/// The prompt's answer: "record" brings the main window and has it start, "never" stops these questions, anything
+/// else only closes the prompt.
+#[tauri::command]
+async fn answer_prompt(app: AppHandle, window: WebviewWindow, prefs: tauri::State<'_, Prefs>, answer: String) -> Result<(), String> {
+    if answer == "never" {
+        let mut now = prefs.0.lock().unwrap();
+        now.ask = false;
+        save_settings(&app, &now)?;
+    }
+    if answer == "record" {
+        show_main(&app);
+        app.emit_to("main", "record-highlights", ()).map_err(|e| e.to_string())?;
+    }
+    window.destroy().map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         // first, so a second launch only brings this window forward
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::Builder::new().arg(BACKGROUND_ARG).build())
         .manage(Engine::default())
-        .invoke_handler(tauri::generate_handler![engine, save_video])
+        .manage(Prefs::default())
+        .invoke_handler(tauri::generate_handler![engine, save_video, settings, set_settings, answer_prompt, sign_in, signed_in])
         .setup(|app| {
             // Only builds given the signing key's public half and the update address (by CI, through --config) update.
             if app.config().plugins.0.contains_key("updater") {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             let handle = app.handle().clone();
+            *app.state::<Prefs>().0.lock().unwrap() = load_settings(&handle);
+            if tray_available() {
+                add_tray(&handle)?;
+            } else {
+                log::warn!("no tray icon: libayatana-appindicator3 is not installed");
+            }
+            // the window starts hidden (tauri.conf.json); a start at login leaves it so. Not signed in: the sign-in window.
+            if !std::env::args().any(|arg| arg == BACKGROUND_ARG) {
+                show_main(&handle);
+            }
             let child = start_engine(&handle)?;
             watch_engine(handle, child);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else { return };
+            let app = window.app_handle();
+            let background = app.state::<Prefs>().0.lock().unwrap().background;
+            match window.label() {
+                "main" if background => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                "main" => {
+                    if let Some(prompt) = app.get_webview_window("prompt") {
+                        let _ = prompt.destroy(); // MontCS closes with its window; an open prompt would keep it running
+                    }
+                }
+                // Closed without signing in: as when the main window is closed, which is hidden behind it meanwhile.
+                "sign-in" if !background => app.exit(0),
+                _ => {}
+            }
         })
         .build(tauri::generate_context!())
         .expect("error while building MontCS")

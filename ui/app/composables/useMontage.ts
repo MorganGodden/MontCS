@@ -17,10 +17,16 @@ const time = ref(0)  // seconds into the video
 const span = ref<[number, number]>([0, 0])  // where the video starts and ends in the song
 const playState = ref<'loading' | 'playing' | 'paused'>('paused')
 const copying = reactive(new Map<symbol, string>())
+// How loud the preview plays, 0 to 1, as the person left it. Quiet at first: a song with gunshots at full level is loud.
+const saved = import.meta.client ? localStorage.getItem('volume') : null
+const volume = ref(saved == null ? 0.1 : Math.min(Math.max(Number(saved) || 0, 0), 1))
+watch(volume, v => { localStorage.setItem('volume', String(v)); preview.value?.setVolume(v) })
 const wanted = new Set<string>()
+// How long videos should be at least, as set in Settings. null: MontCS's own, a little over a minute (state.minimum).
+const length = ref<number | null>((import.meta.client && Number(localStorage.getItem('length'))) || null)
 // What the person decided. null means: decide for me.
 const choice = reactive<any>({
-  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, style: null, timing: null, off: [], formats: ['vertical'],
+  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, seconds: null, style: null, timing: null, off: [], formats: ['vertical'],
   ...JSON.parse((import.meta.client && localStorage.getItem('look')) || '{}'),
 })
 let toast: ReturnType<typeof useToast> | null = null
@@ -31,7 +37,11 @@ const keepLook = () => localStorage.setItem('look', JSON.stringify({ style: choi
 const clip = (id: string | null) => state.value?.clips.find((c: any) => c.id === id?.split('~')[0])
 const cut = (a: any, b: any) => `${a.id}>${b.id}`
 const named = (kind: string) => state.value.moves[kind] ?? state.value.ordinary[kind]
-const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length))
+const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length || Object.keys(choice.emphasis).length || choice.seconds != null))
+/** What the engine is asked for: the choices, with this video's length or else the default one. */
+const asked = () => ({ ...choice, seconds: choice.seconds ?? length.value })
+/** A length as the page names it: Over a minute, 45 seconds, 1½ minutes. */
+const lengthName = (s: number) => s === state.value?.minimum ? 'Over a minute' : s === 90 ? '1½ minutes' : s % 60 ? `${s} seconds` : plural(s / 60, 'minute')
 
 async function api(path: string, options: any = {}) {
   if (options.json) options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.json) }
@@ -44,7 +54,10 @@ async function api(path: string, options: any = {}) {
 /** Waits for the engine the shell starts, and notices when it stops. */
 async function connect() {
   await listen('engine-exit', () => { stopped.value = 'Its engine stopped. Your videos and clips are safe.'; state.value = null })
-  try { setEngine(await invoke('engine')) } catch (e: any) { stopped.value = String(e) }
+  const ready = invoke('engine').then(found => setEngine(found as any))
+  // the window that asks after CS2 closes was answered yes; the shell has brought this window forward
+  await listen('record-highlights', () => ready.then(recordHighlights).catch(() => {}))
+  try { await ready } catch (e: any) { stopped.value = String(e) }
 }
 /** Offers a newer MontCS when there is one. Only release builds have the updater; elsewhere check() fails quietly. */
 async function offerUpdate() {
@@ -74,7 +87,7 @@ async function refresh() {
     const s = state.value, now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed])  // what a new plan needs
     const names = s.videos.map((v: any) => v.name)
     if (videoNames && names.some((n: string) => !videoNames!.includes(n))) {
-      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {} })  // the next video starts fresh
+      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {}, emphasis: {}, seconds: null })  // the next video starts fresh
       openStep.value = 'finished'
     }
     videoNames = names
@@ -87,7 +100,7 @@ let planCall = 0
 async function plan() {
   const call = ++planCall
   let next: any = null, why = ''
-  try { next = await api('/draft', { json: choice }) } catch (e: any) { why = e.message }
+  try { next = await api('/draft', { json: asked() }) } catch (e: any) { why = e.message }
   if (next?.shots.length && songId !== next.song) {  // the timeline needs the song with the draft
     const info = await api('/song/' + next.song).catch(() => null)
     if (call !== planCall) return
@@ -103,19 +116,27 @@ async function plan() {
     // The preview finds a shot's small copies by its id: give it the ones to play (video), gun cam or first person.
     const ready = new Set(state.value.clips.filter((c: any) => c.ready).map((c: any) => c.id))
     const shots = next.shots.map((s: any) => ({ ...s, id: s.video ?? s.id }))
-    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)), choice.formats[0] !== 'landscape')
+    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)))
   } else if (preview.value?.playing) preview.value.pause()
   if (!next?.shots.some((s: any) => s.id === selected.value)) selected.value = null
 }
 
 // --- Actions
-const start = (fetchMatches: boolean) => act(async () => { preview.value?.pause(); await api('/start', { json: { ...choice, fetch: fetchMatches } }); await refresh() })
+const start = (fetchMatches: boolean) => act(async () => { preview.value?.pause(); await api('/start', { json: { ...asked(), fetch: fetchMatches } }); await refresh() })
+/** After CS2 closed: get the new matches and record, as the Start button does. Without a license or a song, the
+ * page says what is needed first; a start that is already under way is left to finish. */
+async function recordHighlights() {
+  await refresh()
+  const s = state.value
+  if (!s?.licensed || !s.songs.length || s.jobs.some((j: any) => j.kind === 'start' && ['waiting', 'running'].includes(j.state))) return
+  await start(true)
+}
 const exportVideo = () => act(async () => {
   preview.value?.pause()
-  await api('/export', { json: { ...choice, song: draft.value.song, style: draft.value.style, order: order() } })
+  await api('/export', { json: { ...asked(), song: draft.value.song, style: draft.value.style, order: order() } })
   await refresh()
 })
-const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {} }); plan() }
+const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, seconds: null }); plan() }
 /** The clips in their order. Replays are not in it: they follow their clip. */
 const order = () => draft.value.shots.filter((s: any) => !s.parent).map((s: any) => s.id)
 
@@ -140,6 +161,16 @@ function addSpare(id: string, after: number) {
 function setCut(key: string, kind: string) { pin(); if (kind) choice.cuts[key] = kind; else delete choice.cuts[key]; plan() }
 /** How a clip is filmed: shape is a key of state.shapes, angle of state.angles. */
 function setCam(id: string, shape: string, angle: string) { pin(); choice.cams[id] = { shape, angle }; plan() }
+/** Whether a clip shows its kill messages big. The engine decides when the person has not (smoke kills, wallbangs). */
+function setEmphasis(id: string, on: boolean) { choice.emphasis[id] = on; plan() }
+/** How long this video should be at least; null: the default. */
+function setLength(seconds: number | null) { choice.seconds = seconds; plan() }
+/** The default length, kept for the next times. */
+function setDefaultLength(seconds: number | null) {
+  length.value = seconds
+  if (seconds == null) localStorage.removeItem('length'); else localStorage.setItem('length', String(seconds))
+  if (choice.seconds == null) plan()
+}
 function moveDrop(beat: number) { choice.drop = beat; choice.song = draft.value.song; plan() }
 
 function upload(kind: string, file: File) {
@@ -170,8 +201,9 @@ function finishDownloads() {
 export function useMontage() {
   toast ??= useToast()
   return {
-    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
+    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, volume, copying, choice, changed,
+    length, lengthName, setLength, setDefaultLength,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
-    move, leaveOut, addSpare, setCut, setCam, moveDrop, take, download,
+    move, leaveOut, addSpare, setCut, setCam, setEmphasis, moveDrop, take, download,
   }
 }

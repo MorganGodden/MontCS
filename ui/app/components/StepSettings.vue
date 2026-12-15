@@ -1,0 +1,50 @@
+<script setup lang="ts">
+// Running in the background: the shell keeps these (settings, set_settings in src-tauri/src/main.rs).
+import { invoke } from '@tauri-apps/api/core'
+import { exit } from '@tauri-apps/plugin-process'
+
+type Settings = { background: boolean, ask: boolean, autostart: boolean | null }  // autostart: null when unknown
+const { state, act, length, lengthName, setDefaultLength } = useMontage()
+// The default video length is the page's own setting (kept in localStorage), so it is there without the shell too.
+const lengths = computed(() => (state.value?.lengths ?? []).map((s: number) => ({ value: s, label: lengthName(s) })))
+const defaultLength = computed({ get: () => length.value ?? state.value?.minimum, set: (s: number) => setDefaultLength(s === state.value?.minimum ? null : s) })
+const now = ref<Settings | null>(null)
+onMounted(() => act(async () => { now.value = await invoke<Settings>('settings') }))
+const change = (key: keyof Settings, on: boolean) => act(async () => { now.value = await invoke<Settings>('set_settings', { [key]: on }) })
+
+const quit = () => act(async () => {
+  // the engine finishes a running job first: a recording cut short would leave CS2's settings changed
+  const job = state.value?.jobs.find((j: any) => j.state === 'running')
+  if (job && !confirm(`MontCS is busy: ${job.label.toLowerCase()}. It finishes that first, then quits. Quit?`)) return
+  await exit(0)
+})
+</script>
+
+<template>
+  <div v-if="state" class="mb-6 grid gap-1.5 border-b border-default pb-6">
+    <span id="length-label" class="text-sm font-medium text-highlighted">How long a video is</span>
+    <USelect v-model="defaultLength" :items="lengths" aria-labelledby="length-label" aria-describedby="length-help" class="w-56" />
+    <span id="length-help" class="text-sm text-muted">At least this long: MontCS adds clips until it is. To change it for one video, click its length in the sentence that describes it.</span>
+  </div>
+  <div v-if="now" class="space-y-6">
+    <USwitch
+      :model-value="now.ask" label="Ask to record my highlights when I close CS2"
+      description="When you have played for 5 minutes or more. Not when MontCS opens CS2 itself to record."
+      @update:model-value="change('ask', $event)"
+    />
+    <USwitch
+      :model-value="now.background" label="Keep running when this window is closed"
+      description="MontCS waits in the background, with an icon in the tray, so it can ask when you close CS2. Opening MontCS again brings this window back."
+      @update:model-value="change('background', $event)"
+    />
+    <USwitch
+      v-if="now.autostart != null" :model-value="now.autostart" label="Start MontCS when I log in"
+      description="In the background, without this window."
+      @update:model-value="change('autostart', $event)"
+    />
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-default pt-6">
+      <UButton icon="i-lucide-power" @click="quit">Quit MontCS</UButton>
+      <span class="text-sm text-muted">Or use the tray icon.</span>
+    </div>
+  </div>
+</template>

@@ -2,9 +2,11 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -81,6 +83,45 @@ def test_blend():
             other, middle = b if want is a else a, np.s_[300:780, 720:1200]  # the scope is black around the middle
             away = lambda image: np.abs(got[middle].astype(int) - image[middle]).mean()
             assert got.shape == a.shape and away(want) < 0.6 * away(other), (kind, k)
+        # held on the kill first: the old picture as it is, then the same move
+        held = steps[:1] * 12 + steps
+        assert all(moves.blend(kind, held, k, a, b, picture, hold=12) is a for k in range(12))
+        for k in (0, n // 2, n - 1):
+            assert np.array_equal(moves.blend(kind, held, 12 + k, a, b, picture, hold=12), moves.blend(kind, steps, k, a, b, picture)), (kind, k)
+
+
+def test_callout():
+    """Big kill messages: they pop in at each kill and fade out, and land below the crosshair in both formats."""
+    shot = {"times": [0, 1, 1.5, 5], "emphasis": True}
+    shown = lambda t: edit.callout(shot, t)
+    assert shown(0.9) == (0, 1) and edit.callout({**shot, "emphasis": False}, 1.2) == (0, 1)
+    assert shown(1)[0] == 0 and np.isclose(shown(1)[1], 1.35) and shown(1.3) == (1, 1)
+    assert shown(1.55)[1] > 1.2 and shown(1.5 + edit.CALLOUT - 0.2)[0] < 1 and shown(1.5 + edit.CALLOUT)[0] == 0
+    # the preview's numbers are the same
+    t = np.arange(0, 4, 0.01).tolist()
+    script = (f"import {{callout}} from {json.dumps(str(Path(__file__).parent / 'ui/app/utils/preview.js'))};"
+              f"console.log(JSON.stringify({json.dumps(t)}.map(t => callout({json.dumps(shot)}, t))))")
+    got = json.loads(subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert np.allclose(got, [edit.callout(shot, x) for x in t])
+    # a frame with one killfeed row in its strip: dark game, bright row
+    h = edit.H + 2 * edit.FEED_H
+    raw = np.full(h * edit.W * 3 // 2, 128, np.uint8)
+    luma = raw[:h * edit.W].reshape(h, edit.W)
+    luma[:edit.H] = 30
+    luma[edit.H:edit.H + 17, 880:1040] = 220  # 160 x 17 killfeed pixels in the middle of the strip
+    luma[edit.H + edit.FEED_H:edit.H + edit.FEED_H + 17, 880:1040] = 255
+    assert edit.with_callout(raw, 0, 1, False) is raw
+    for vertical in (False, True):
+        out = edit.with_callout(raw, 1, 1, vertical)
+        game = out[:h * edit.W].reshape(h, edit.W)[:edit.H]
+        ys, xs = np.nonzero(game > 125)
+        kind, zoom = ("vertical", 1080 / 608) if vertical else ("landscape", 1)
+        size = edit.CALLOUT_SIZE[kind] / zoom
+        assert abs(xs.mean() - edit.W / 2) < 2 and abs(ys.min() - edit.CALLOUT_TOP[kind] / zoom) < 2
+        assert abs(np.ptp(xs) + 1 - 160 * size) < 3 and abs(np.ptp(ys) + 1 - 17 * size) < 3
+        assert np.array_equal(out[edit.H * edit.W:h * edit.W], raw[edit.H * edit.W:h * edit.W])  # the strips stay
+        if vertical:
+            assert xs.min() >= (edit.W - 608) // 2 and xs.max() < (edit.W + 608) // 2  # inside the vertical crop
 
 
 def test_on_screen():
@@ -280,6 +321,50 @@ def test_engine_lifecycle():
             engine.kill()
 
 
+def test_cs2_watch():
+    """Asks after the player closes a CS2 they played in; not after a short run, a recording's or a headless one's."""
+    played = csdm.PLAYED
+    watch = csdm.Cs2Watch()
+    assert not watch.update({10: 100}, set(), 200) and not watch.update({10: 100}, set(), 100 + played)
+    assert watch.update({}, set(), 103 + played) and not watch.update({}, set(), 106 + played)  # once
+    watch.update({11: 100}, set(), 101)
+    assert not watch.update({}, set(), 100 + played - 10)  # only opened for a moment
+    for ours in ({12}, set()):  # a recording's CS2, also when the recording is over before CS2 has closed
+        watch.update({12: 100}, ours, 200)
+    assert not watch.update({}, set(), 200 + played)
+    # the player starts their own CS2 while a recording's is still closing: theirs counts, the recording's does not
+    watch.update({13: 100}, {13}, 200)
+    watch.update({13: 100, 14: 201}, {13}, 203)
+    assert not watch.update({14: 201}, set(), 206) and watch.update({}, set(), 201 + played)
+    # a pid used again by a new CS2 is a new run
+    watch.update({15: 100}, set(), 100 + played)
+    assert watch.update({15: 105 + played}, set(), 106 + played)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cs2 = Path(tmp) / "cs2"
+        cs2.symlink_to(shutil.which("sleep"))  # a process is called by the name of the file it runs
+        game = subprocess.Popen([cs2, "30"])
+        try:
+            assert abs(csdm.cs2_runs()[game.pid] - csdm.uptime()) < 5 and not csdm.headless(game.pid)
+        finally:
+            game.kill()
+            game.wait()
+        # a gamescope without a screen (as write_launcher starts) and one with: only the first is not the player's
+        for backend, alone in (("headless", True), ("wayland", False)):
+            scope = subprocess.Popen(["bash", "-c", f'exec -a gamescope "$0" -c "import subprocess; subprocess.run([\'{cs2}\', \'30\'])" --backend {backend}',
+                                      sys.executable])
+            try:
+                for _ in range(50):
+                    if child := [p for p in csdm.cs2_runs() if p != game.pid]:
+                        break
+                    time.sleep(0.1)
+                assert len(child) == 1 and csdm.headless(child[0]) == alone
+            finally:
+                subprocess.run(["pkill", "-P", str(scope.pid)])
+                scope.kill()
+                scope.wait()
+
+
 def test_remote():
     """Talking to the server: a token that ran out is renewed, a cancelled license is forgotten, offline is said."""
     import http.server
@@ -329,6 +414,7 @@ def test_remote():
                 raise AssertionError("planned without a license")
             except remote.Refused as error:
                 assert str(error) == "This license is not active any more." and not remote.licensed()
+                assert remote.why_forgotten == str(error)  # what the sign-in window says
             try:
                 remote.plan({"q": 3})
                 raise AssertionError("planned without a license")
@@ -346,6 +432,20 @@ def test_remote():
         finally:
             remote.SERVER, remote.LICENSE, remote.token = saved
             remote.answers.clear()
+
+def test_lengths():
+    """The lengths offered are ones the planner takes, and how long is too long follows the one chosen."""
+    import app
+    assert edit.MIN_SECONDS in edit.LENGTHS and all(edit.SHORTEST_VIDEO <= s <= edit.LONGEST_VIDEO for s in edit.LENGTHS)
+    assert [app.length_words(s) for s in (edit.MIN_SECONDS, 45, 120)] == ["one-minute", "45-second", "2-minute"]
+    assert edit.longest(edit.MIN_SECONDS) == edit.MAX_SECONDS and edit.longest(30) == 44 and edit.longest(180) == 266
+    for wrong in (5, 3600, 60.0, True, "60"):
+        try:
+            app.choose({"seconds": wrong})
+            raise AssertionError(f"took {wrong!r} seconds")
+        except ValueError as error:
+            assert "seconds" in str(error)
+
 
 def test_tidy_beats():
     true = 0.31 + np.arange(200) * 60 / 88
