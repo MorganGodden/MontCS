@@ -7,7 +7,7 @@ Turns your CS2 matches into vertical videos of at least a minute (or the length 
 Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`), `libayatana-appindicator3` (the tray icon; to build, its `-dev` package) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
 
 ```sh
-git clone https://github.com/MorganGodden/MontCS && cd MontCS
+git clone https://github.com/MorganGodden/MontCS-client && cd MontCS-client
 ./setup.sh                  # Python packages, CS Demo Manager and ffmpeg (in vendor/), the page; run again any time
 npm --prefix ui exec -- tauri dev   # the MontCS window; the page reloads on every change
 ```
