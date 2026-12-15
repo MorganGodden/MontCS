@@ -90,6 +90,40 @@ def test_blend():
             assert np.array_equal(moves.blend(kind, held, 12 + k, a, b, picture, hold=12), moves.blend(kind, steps, k, a, b, picture)), (kind, k)
 
 
+def test_callout():
+    """Big kill messages: they pop in at each kill and fade out, and land below the crosshair in both formats."""
+    shot = {"times": [0, 1, 1.5, 5], "emphasis": True}
+    shown = lambda t: edit.callout(shot, t)
+    assert shown(0.9) == (0, 1) and edit.callout({**shot, "emphasis": False}, 1.2) == (0, 1)
+    assert shown(1)[0] == 0 and np.isclose(shown(1)[1], 1.35) and shown(1.3) == (1, 1)
+    assert shown(1.55)[1] > 1.2 and shown(1.5 + edit.CALLOUT - 0.2)[0] < 1 and shown(1.5 + edit.CALLOUT)[0] == 0
+    # the preview's numbers are the same
+    t = np.arange(0, 4, 0.01).tolist()
+    script = (f"import {{callout}} from {json.dumps(str(Path(__file__).parent / 'ui/app/utils/preview.js'))};"
+              f"console.log(JSON.stringify({json.dumps(t)}.map(t => callout({json.dumps(shot)}, t))))")
+    got = json.loads(subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert np.allclose(got, [edit.callout(shot, x) for x in t])
+    # a frame with one killfeed row in its strip: dark game, bright row
+    h = edit.H + 2 * edit.FEED_H
+    raw = np.full(h * edit.W * 3 // 2, 128, np.uint8)
+    luma = raw[:h * edit.W].reshape(h, edit.W)
+    luma[:edit.H] = 30
+    luma[edit.H:edit.H + 17, 880:1040] = 220  # 160 x 17 killfeed pixels in the middle of the strip
+    luma[edit.H + edit.FEED_H:edit.H + edit.FEED_H + 17, 880:1040] = 255
+    assert edit.with_callout(raw, 0, 1, False) is raw
+    for vertical in (False, True):
+        out = edit.with_callout(raw, 1, 1, vertical)
+        game = out[:h * edit.W].reshape(h, edit.W)[:edit.H]
+        ys, xs = np.nonzero(game > 125)
+        kind, zoom = ("vertical", 1080 / 608) if vertical else ("landscape", 1)
+        size = edit.CALLOUT_SIZE[kind] / zoom
+        assert abs(xs.mean() - edit.W / 2) < 2 and abs(ys.min() - edit.CALLOUT_TOP[kind] / zoom) < 2
+        assert abs(np.ptp(xs) + 1 - 160 * size) < 3 and abs(np.ptp(ys) + 1 - 17 * size) < 3
+        assert np.array_equal(out[edit.H * edit.W:h * edit.W], raw[edit.H * edit.W:h * edit.W])  # the strips stay
+        if vertical:
+            assert xs.min() >= (edit.W - 608) // 2 and xs.max() < (edit.W + 608) // 2  # inside the vertical crop
+
+
 def test_on_screen():
     me = {"x": 0, "y": 0, "z": 0, "yaw": 90, "pitch": 0, "is ducking": 0}
     x, y, tall = moves.on_screen(me, {"x": 0, "y": 720, "z": 28})  # straight ahead, chest at eye height
