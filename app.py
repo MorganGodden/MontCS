@@ -2,6 +2,7 @@
 
 It answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up:
 {"ready": true, "port": N, "token": T} on stdout. It stops when its stdin closes, that is when the shell is gone.
+After that line, stdout also carries events for the shell: {"event": "cs2-closed"} when the player has closed CS2.
 Subcommands, for the frozen build where there is no python -m: inject (see csdm.inject), yt-dlp ARGS."""
 import hashlib
 import importlib.util
@@ -102,6 +103,19 @@ def worker():
         if item is None:
             return
         run_job(*item)
+
+
+def watch_cs2():
+    """Tell the shell when the player closes CS2 after playing; it then offers to record their highlights."""
+    watch = csdm.Cs2Watch()
+    while True:
+        try:
+            if watch.look():
+                sys.stdout.write(json.dumps({"event": "cs2-closed"}) + "\n")  # one write: other threads print too
+                sys.stdout.flush()
+        except Exception:  # a look that fails must not end the watching
+            traceback.print_exc()
+        time.sleep(3)
 
 
 def job_view(job):
@@ -728,6 +742,7 @@ if __name__ == "__main__":
             pass
         os.kill(os.getpid(), signal.SIGTERM)  # stdin closed: the shell is gone, even if it was killed
     threading.Thread(target=lifeline, daemon=True).start()
+    threading.Thread(target=watch_cs2, daemon=True).start()
     thread = threading.Thread(target=worker)
     thread.start()
     try:

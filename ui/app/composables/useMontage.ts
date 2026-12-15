@@ -17,6 +17,10 @@ const time = ref(0)  // seconds into the video
 const span = ref<[number, number]>([0, 0])  // where the video starts and ends in the song
 const playState = ref<'loading' | 'playing' | 'paused'>('paused')
 const copying = reactive(new Map<symbol, string>())
+// How loud the preview plays, 0 to 1, as the person left it. Quiet at first: a song with gunshots at full level is loud.
+const saved = import.meta.client ? localStorage.getItem('volume') : null
+const volume = ref(saved == null ? 0.1 : Math.min(Math.max(Number(saved) || 0, 0), 1))
+watch(volume, v => { localStorage.setItem('volume', String(v)); preview.value?.setVolume(v) })
 const wanted = new Set<string>()
 // What the person decided. null means: decide for me.
 const choice = reactive<any>({
@@ -44,7 +48,10 @@ async function api(path: string, options: any = {}) {
 /** Waits for the engine the shell starts, and notices when it stops. */
 async function connect() {
   await listen('engine-exit', () => { stopped.value = 'Its engine stopped. Your videos and clips are safe.'; state.value = null })
-  try { setEngine(await invoke('engine')) } catch (e: any) { stopped.value = String(e) }
+  const ready = invoke('engine').then(found => setEngine(found as any))
+  // the window that asks after CS2 closes was answered yes; the shell has brought this window forward
+  await listen('record-highlights', () => ready.then(recordHighlights).catch(() => {}))
+  try { await ready } catch (e: any) { stopped.value = String(e) }
 }
 /** Offers a newer MontCS when there is one. Only release builds have the updater; elsewhere check() fails quietly. */
 async function offerUpdate() {
@@ -103,13 +110,21 @@ async function plan() {
     // The preview finds a shot's small copies by its id: give it the ones to play (video), gun cam or first person.
     const ready = new Set(state.value.clips.filter((c: any) => c.ready).map((c: any) => c.id))
     const shots = next.shots.map((s: any) => ({ ...s, id: s.video ?? s.id }))
-    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)), choice.formats[0] !== 'landscape')
+    preview.value?.set({ ...next, shots }, '/files/music/' + encodeURIComponent(file), new Set(shots.filter((s: any, i: number) => next.shots[i].video && ready.has(clip(s.id)?.id)).map((s: any) => s.id)))
   } else if (preview.value?.playing) preview.value.pause()
   if (!next?.shots.some((s: any) => s.id === selected.value)) selected.value = null
 }
 
 // --- Actions
 const start = (fetchMatches: boolean) => act(async () => { preview.value?.pause(); await api('/start', { json: { ...choice, fetch: fetchMatches } }); await refresh() })
+/** After CS2 closed: get the new matches and record, as the Start button does. Without a license or a song, the
+ * page says what is needed first; a start that is already under way is left to finish. */
+async function recordHighlights() {
+  await refresh()
+  const s = state.value
+  if (!s?.licensed || !s.songs.length || s.jobs.some((j: any) => j.kind === 'start' && ['waiting', 'running'].includes(j.state))) return
+  await start(true)
+}
 const exportVideo = () => act(async () => {
   preview.value?.pause()
   await api('/export', { json: { ...choice, song: draft.value.song, style: draft.value.style, order: order() } })
@@ -170,7 +185,7 @@ function finishDownloads() {
 export function useMontage() {
   toast ??= useToast()
   return {
-    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, copying, choice, changed,
+    state, draft, problem, stopped, connect, offerUpdate, selected, openStep, songInfo, preview, time, span, playState, volume, copying, choice, changed,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
     move, leaveOut, addSpare, setCut, setCam, moveDrop, take, download,
   }

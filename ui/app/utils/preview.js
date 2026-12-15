@@ -1,4 +1,5 @@
 // Plays the planned video live: the song drives the clock, and each clip shows the frame the plan wants at that moment.
+// It can draw the vertical and the landscape picture at once, each on its own canvas, from the same decoded frames.
 // The frames are decoded here (WebCodecs), not played by <video> elements: in WebKitGTK, the app's webview, those
 // suspend themselves, seek slowly and hand WebGL stale or black frames, which showed as freezes and glitches.
 
@@ -227,13 +228,18 @@ class Clip {
 }
 
 export class Preview {
-  /** url turns a path on the engine (/files/...) into an address the page can fetch. */
-  constructor(canvas, {onTime, onState, url = path => path}) {
-    Object.assign(this, {canvas, onTime, onState, url, line: null, vertical: true, volume: 0.8, time: 0, playing: false,
-      clips: new Map(), files: new Map(), songUrl: '', playId: 0, uploaded: [], held: []})
-    const gl = this.gl = canvas.getContext('webgl', {preserveDrawingBuffer: true})
-    this.works = Boolean(gl) && typeof VideoDecoder !== 'undefined'
-    if (gl) this.setup(gl)
+  /** canvases: {vertical, landscape}, the canvases each format is drawn on, sized 540x960 and 960x540.
+   * url turns a path on the engine (/files/...) into an address the page can fetch. */
+  constructor(canvases, {onTime, onState, url = path => path, volume = 0.1}) {
+    Object.assign(this, {onTime, onState, url, line: null, volume, time: 0, playing: false,
+      clips: new Map(), files: new Map(), songUrl: '', playId: 0})
+    // A view is one canvas with its own WebGL context, and what it last uploaded. Only the ones shown (on) are drawn.
+    this.views = Object.entries(canvases).map(([format, canvas]) => ({
+      canvas, vertical: format === 'vertical', on: format === 'vertical', uploaded: [], held: [], shown: null,
+      gl: canvas.getContext('webgl', {preserveDrawingBuffer: true}),
+    }))
+    this.works = this.views.every(view => view.gl) && typeof VideoDecoder !== 'undefined'
+    for (const view of this.views) if (view.gl) this.setup(view)
     // one bad frame must not stop the preview for good: carry on, and say what went wrong once
     let failed = ''
     const loop = () => {
@@ -243,8 +249,8 @@ export class Preview {
     requestAnimationFrame(loop)
   }
 
-  setup(gl) {
-    const program = gl.createProgram()
+  setup(view) {
+    const {gl} = view, program = gl.createProgram()
     for (const [type, code] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
       const shader = gl.createShader(type)
       gl.shaderSource(shader, code); gl.compileShader(shader)
@@ -256,22 +262,25 @@ export class Preview {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
     const p = gl.getAttribLocation(program, 'p')
     gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0)
-    this.uniform = name => gl.getUniformLocation(program, name)
-    this.textures = [0, 1, 2].map(unit => {
+    const uniform = view.uniform = name => gl.getUniformLocation(program, name)
+    view.textures = [0, 1, 2].map(unit => {
       const texture = gl.createTexture()
       gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture)
       for (const [key, value] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, key, value)
       return texture
     })
-    gl.uniform1i(this.uniform('a'), 0); gl.uniform1i(this.uniform('b'), 1); gl.uniform1i(this.uniform('art'), 2)
+    gl.uniform1i(uniform('a'), 0); gl.uniform1i(uniform('b'), 1); gl.uniform1i(uniform('art'), 2)
+  }
+
+  /** Which formats to draw: 'vertical', 'landscape' or both. */
+  show(formats) {
+    for (const view of this.views) view.on = formats.includes(view.vertical ? 'vertical' : 'landscape')
   }
 
   /** line: the /draft answer. ready: ids of clips that have preview files. */
-  set(line, songUrl, ready, vertical) {
+  set(line, songUrl, ready) {
     const before = JSON.stringify([this.line?.shots, this.line?.preset.shots, this.songUrl])
-    Object.assign(this, {line, ready, vertical, songUrl})
-    const [w, h] = vertical ? [540, 960] : [960, 540]
-    if (this.canvas.width !== w) Object.assign(this.canvas, {width: w, height: h})
+    Object.assign(this, {line, ready, songUrl})
     this.start = line.shots[0].times[0]
     this.end = line.shots.at(-1).times.at(-1)
     this.time = Math.min(this.time, this.end - this.start)
@@ -415,7 +424,12 @@ export class Preview {
       if (this.time >= this.end - this.start) { this.time = this.end - this.start; this.pause() }
       this.onTime(this.time)
     }
-    const {gl, line} = this, {shots, preset} = line, t = this.start + this.time
+    for (const view of this.views) if (view.on) this.draw(view)
+  }
+
+  /** Draws the frame of this moment on one view. Each view works this out for itself; the decoded frames are shared. */
+  draw(view) {
+    const {gl, textures, uploaded, held} = view, {line} = this, {shots, preset} = line, t = this.start + this.time
     let i = shots.length - 1
     while (i > 0 && t < shots[i].times[0]) i--
     // A transition is centred on its cut: find the one that is running, if any
@@ -429,41 +443,41 @@ export class Preview {
     const own = from && to.steps, kept = own && line.hold.includes(name)
     if (own) echo = from.times.slice(1, -1)
     const active = [from, to], next = shots[shots.indexOf(to) + 1]
-    const uniform = (key, ...values) => gl[`uniform${values.length}f`](this.uniform(key), ...values)
+    const uniform = (key, ...values) => gl[`uniform${values.length}f`](view.uniform(key), ...values)
     active.forEach((shot, unit) => {
       const still = kept && shot === from, frame = shot && this.follow(shot, still ? (Math.round(to.times[0] * FPS) - to.transition[1] / 2) / FPS : t)
-      if (frame && this.uploaded[unit] !== frame[1]) {  // a new frame: upload it, once
-        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, this.textures[unit])
+      if (frame && uploaded[unit] !== frame[1]) {  // a new frame: upload it, once
+        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, textures[unit])
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, frame[1])
-        this.uploaded[unit] = frame[1]; this.held[unit] = shot.id
+        uploaded[unit] = frame[1]; held[unit] = shot.id
       }
-      uniform(unit ? 'hasB' : 'hasA', shot && this.held[unit] === shot.id ? 1 : 0)
+      uniform(unit ? 'hasB' : 'hasA', shot && held[unit] === shot.id ? 1 : 0)
       uniform(unit ? 'moveB' : 'moveA', ...(shot ? this.move(shot, t, shot === to ? echo : []) : [0, 0, 0, 0]))
     })
     if (own) {
       const at = progress * (to.steps.length - 1), k = Math.min(Math.floor(at), to.steps.length - 2), between = at - k
       const step = (key, n) => to.steps[n][key].map((x, j) => x + (to.steps[Math.min(n + 1, to.steps.length - 1)][key][j] - x) * between)
-      const matrix = (name, m) => gl.uniformMatrix3fv(this.uniform(name), false, [0, 3, 6, 1, 4, 7, 2, 5, 8].map(j => m[j]))
+      const matrix = (name, m) => gl.uniformMatrix3fv(view.uniform(name), false, [0, 3, 6, 1, 4, 7, 2, 5, 8].map(j => m[j]))
       for (const key of ['a', 'b']) { matrix(key + '0', step(key, k)); matrix(key + '1', step(key, k + 1)) }
       matrix('m0', step('m', k)); matrix('m1', step('m', k + 1))
       const values = step('v', k)
       for (let i = 0; i * 4 < values.length; i++) uniform('v' + (i || ''), ...values.slice(i * 4, i * 4 + 4))
       uniform('next', ...step('v', k + 1).slice(0, 3))
       const url = this.art(shots.indexOf(to)), picture = url && this.file(url).value
-      if (picture && this.shown !== url) {
-        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.textures[2])
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture); this.shown = url
+      if (picture && view.shown !== url) {
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, textures[2])
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture); view.shown = url
       }
-      if (url && this.shown !== url) name = 'fade'  // still loading
+      if (url && view.shown !== url) name = 'fade'  // still loading
     }
     if (next) this.follow(next, next.times[0] - next.transition[1] / 2 / FPS)  // its first frames, decoded before they are needed
     for (const [id, clip] of this.clips) if (!active.some(s => s?.id === id) && next?.id !== id) { clip.close(); this.clips.delete(id) }
     const number = (key, otherwise) => Number((preset.color || '').match(new RegExp(`${key}=([\\d.]+)`))?.[1] ?? otherwise)
     uniform('grade', number('contrast', 1), number('saturation', 1), number('gamma', 1), /colorbalance/.test(preset.color) ? 1 : 0)
     uniform('vignette', preset.vignette ? Math.PI / Number(preset.vignette.split('/')[1]) : 0)
-    uniform('killfeed', preset.killfeed ? 1 : 0); uniform('vertical', this.vertical ? 1 : 0); uniform('progress', progress)
-    gl.uniform1i(this.uniform('mix_'), MOVES[name] ?? MIXES.indexOf(name))
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    uniform('killfeed', preset.killfeed ? 1 : 0); uniform('vertical', view.vertical ? 1 : 0); uniform('progress', progress)
+    gl.uniform1i(view.uniform('mix_'), MOVES[name] ?? MIXES.indexOf(name))
+    gl.viewport(0, 0, view.canvas.width, view.canvas.height)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 }
