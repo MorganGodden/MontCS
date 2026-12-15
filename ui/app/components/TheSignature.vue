@@ -2,7 +2,10 @@
 // The MontCS signature, a gold sticker (DESIGN.md, The signature): Kristi signed with a heavy pen, gold over a black
 // outline on a die-cut paper edge, a faint fingerprint, a light that follows the pointer, and a corner that lifts.
 // The outline and the edge are strokes round the same path, so the weight is the same at every size.
+// With WebGL2 it is a little 3D scene (utils/sticker.ts) whose corner can be dragged and peeled; without, or with
+// reduced motion, this SVG, whose corner lifts on hover (still, with reduced motion).
 import { SIGNATURE_PATH, SIGNATURE_VIEW } from '~/utils/signature'
+import { Sticker } from '~/utils/sticker'
 
 const props = withDefaults(defineProps<{ width?: number, label?: string }>(), { width: 136, label: 'MontCS' })
 const id = useId().replace(/[^\w-]/g, '-')  // the ids are referenced from url(#…)
@@ -15,14 +18,36 @@ function move(e: PointerEvent) {
   light.value = { x: 20 + (e.clientX - r.left) / r.width * 272, y: 10 + (e.clientY - r.top) / r.height * 150 }
 }
 const rest = () => { light.value = { x: 150, y: 20 } }
+
+const host = useTemplateRef<HTMLElement>('host'), canvas = useTemplateRef<HTMLCanvasElement>('canvas')
+const live = ref(false)  // the WebGL sticker is drawing
+let sticker: Sticker | undefined
+let gone = false
+onMounted(() => {
+  if (still) return
+  // the SVG shows first; the sticker's maps are made once the page has settled, and it takes the SVG's place
+  const later = window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 300))
+  later(() => {
+    if (gone) return
+    try {
+      sticker = new Sticker(host.value!, canvas.value!, props.width, () => { live.value = false })
+      live.value = true
+    } catch (e) { console.warn('The signature is the SVG one:', e) }  // no WebGL2: the SVG stays
+  })
+})
+onBeforeUnmount(() => { gone = true; sticker?.dispose() })
 const prints = Array.from({ length: 10 }, (_, i) => ({ rx: 8 + i * 3.75, ry: 11 + i * 5 }))
 const tilt = 'rotate(-6 210 110)'
 </script>
 
 <template>
-  <span class="peel" :style="{ width: `${width}px`, height: `${height}px`, '--w': width }" @pointermove="move" @pointerleave="rest">
-    <span class="peel-front">
-      <svg role="img" :aria-label="label" :viewBox="SIGNATURE_VIEW">
+  <span
+    ref="host" :class="live ? 'sticker' : 'peel'" :role="label ? 'img' : undefined" :aria-label="label || undefined"
+    :style="{ width: `${width}px`, height: `${height}px`, '--w': width }" @pointermove="live || move($event)" @pointerleave="live || rest()"
+  >
+    <canvas v-show="live" ref="canvas" aria-hidden="true" />
+    <span v-if="!live" class="peel-front">
+      <svg aria-hidden="true" :viewBox="SIGNATURE_VIEW">
         <defs>
           <path :id="`${id}-p`" :d="SIGNATURE_PATH" />
           <linearGradient :id="`${id}-g`" x1="0" y1="0" x2="0" y2="1">
@@ -62,7 +87,7 @@ const tilt = 'rotate(-6 210 110)'
         </g>
       </svg>
     </span>
-    <span class="peel-back" aria-hidden="true">
+    <span v-if="!live" class="peel-back" aria-hidden="true">
       <svg :viewBox="SIGNATURE_VIEW">
         <path :d="SIGNATURE_PATH" :transform="tilt" fill="#d9d1c0" stroke="#d9d1c0" stroke-width="17.5" stroke-linejoin="round" stroke-linecap="round" />
       </svg>

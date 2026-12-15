@@ -44,10 +44,10 @@ function bridge({ label, base }) {
 
 let failed = 0, page
 const results = []
-async function open(scenario, label = 'main', size = { width: 1360, height: 900 }) {
+async function open(scenario, label = 'main', size = { width: 1360, height: 900 }, motion = false) {
   await fetch(BASE + '/scenario', { method: 'POST', body: JSON.stringify({ name: scenario }) })
   await page?.context().close()
-  const context = await browser.newContext({ viewport: size, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ viewport: size, reducedMotion: motion ? 'no-preference' : 'reduce' })
   page = await context.newPage()
   page.on('pageerror', e => console.log(`  page error (${scenario}): ${e.message}`))
   await page.addInitScript(bridge, { label, base: BASE })
@@ -115,6 +115,10 @@ try {
     await page.evaluate(() => { document.getElementById('sign-in-error').textContent = 'That key is not one MontCS knows. Check it and try again.' })
   })
   await open('ready', 'prompt', { width: 460, height: 264 }); await check('the prompt window')
+  // with motion, the signature is the WebGL sticker (where the browser has WebGL2; otherwise the SVG again)
+  await open('ready', 'main', undefined, true)
+  await page.locator('header canvas').waitFor({ state: 'visible', timeout: 5000 }).catch(() => console.log('    (no WebGL2 here: the SVG signature)'))
+  await check('ready, with motion: the WebGL signature')
 } finally {
   await browser.close()
   engine.kill()

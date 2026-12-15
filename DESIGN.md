@@ -113,7 +113,8 @@ Rules:
 Tokens are Nuxt UI's CSS variables, set in `ui/app/assets/css/main.css`, with Tailwind's warm `stone` greys as the
 neutral. Components use their classes (`bg-default`, `text-muted`, `border-default` and so on), never raw hex values
 or arbitrary pixel values. `main.css` is the only place a hex value appears, apart from the signature's own paper,
-outline and gold in `TheSignature.vue`. A new value goes there, under a name, and into this file.
+outline and gold in `TheSignature.vue` and `utils/sticker.ts`. A new value goes there, under a name, and into this
+file.
 
 ### Colour
 
@@ -228,11 +229,15 @@ the canvas shows it, with its light and its peel.
   seen.
 - **Light:** the highlight follows the pointer while it is over the signature.
 - **The peel:** resting the pointer on it lifts the top-right corner, showing the paper back with a shadow under it.
+  Dragging peels it as far as you pull, in any direction inwards; let go and it springs back.
 - **Where it goes:** the masthead, the sign-in window and the prompt window, at least 120px wide. Never in copy, and
   never as decoration.
-- **Its name:** it is the window's `<h1>`, named "MontCS" (visually hidden text when the picture is a canvas).
+- **Its name:** it is the window's `<h1>`, named "MontCS".
 
-**In the app** it is an SVG, `ui/app/components/TheSignature.vue`:
+**In the app** it is `ui/app/components/TheSignature.vue`: an SVG first, which a WebGL2 sticker replaces once the
+page has settled. Both are drawn from the same outlined letters.
+
+The SVG, also the fallback without WebGL2 or with `prefers-reduced-motion`:
 
 - **The letters:** one path in `ui/app/utils/signature.ts`, Kristi shaped with HarfBuzz (so its kerning and its
   contextual "o" match the font) and outlined. The font is not shipped.
@@ -246,18 +251,25 @@ the canvas shows it, with its light and its peel.
 - **Peel:** CSS only (`.peel` in `main.css`). `--t`, a registered `@property`, is how far the corner is lifted; hover
   takes it to 0.21 of the width, and the paper back is the path again, mirrored, with a drop shadow.
 - **Reduced motion:** the light stays put and the corner does not lift.
-- **Its name:** the SVG has `role="img"` and the label "MontCS" in the masthead and the sign-in window; in the prompt,
-  where a visually hidden `<h1>` names the window, it is `aria-hidden`.
 
-**Later: a WebGL scene**, for a peel you can drag and a real normal map. The SVG stays as its fallback.
+The WebGL2 sticker, `ui/app/utils/sticker.ts`, plain WebGL2 with no library:
 
-- **Library:** OGL or plain WebGL2, not three.js: one subdivided quad in the sticker's shape, under 40 kB of code.
-- **Material:** gold, metal, roughness 0.28, with a normal map from the stroke's distance field and the grain, a
-  roughness map where the fingerprint raises it to about 0.5, and an ID mask for the outline and the paper.
-- **Peel:** the vertex shader curls the mesh round a cylinder along the fold line. Hover lifts it to 15%, a drag
-  follows the pointer, and a critically damped spring brings it back.
-- **Quiet:** it draws only while the pointer is on it or the spring is moving. Without WebGL2, or with
-  `prefers-reduced-motion`, the SVG shows instead.
+- **Maps,** made once a page from the same path on a 2D canvas, at two pixels a unit (60 to 110ms, while the page is
+  idle): the paper, the outline and the gold (here 2.4 units wide, because its bevel catches the light right to the
+  edge, where the SVG's goes dark), the fingerprint's ridges, and a normal map from a bevel at every layer's edge,
+  the gold's brushed grain and the ridges. The paper, blurred, gives the shadows.
+- **Light:** the room's light from the top left, as in the SVG, and a warm key light at the pointer whose highlight
+  the fingerprint dulls and spreads. The gold keeps the SVG's gradient.
+- **Peel:** a mesh two units a square, curled in the vertex shader round a cylinder at the fold, then laid back
+  over the sheet face down. The fold is square to the pull, half way to where the corner is pulled; near the
+  corner it keeps to 45°, so the sheet lies flat when it is down. The corner is the paper's furthest point to the
+  top right. Hover lifts the fold 24 units in; a drag moves the corner with the pointer, up to 150 units; a
+  critically damped spring follows (quick while dragging, softer back).
+- **Shading:** the flap's back is paper (#d9d1c0), darker into the curl and at its cut edge, with a little sheen.
+  The flap casts a shadow on the sheet a little further in than itself, and the sticker one on the page.
+- **Quiet:** it draws only while the pointer is on it, a spring is moving or the light is settling.
+- **Its name:** the outer element has `role="img"` and the label "MontCS"; the SVG and the canvas are `aria-hidden`.
+  In the prompt, where a visually hidden `<h1>` names the window, it is all `aria-hidden`.
 
 ## Parts
 
@@ -368,15 +380,16 @@ engine's tests.
     first run, no matches, recording, not enough clips, ready, signed out. Its drafts take their clips from
     `testdata/plans.json`, and its songs are generated tones.
   - A stub of the Tauri bridge answers `engine`, `settings` and the window label, so the prompt and sign-in windows
-    are checked too. Motion is reduced, so nothing is caught mid-animation.
-- **States checked (26):**
+    are checked too. Motion is reduced, so nothing is caught mid-animation, except in the one state that checks the WebGL signature.
+- **States checked (27):**
   - first run; no matches yet; recording; not enough clips; ready;
   - each word of the video's sentence with its choices open;
   - a clip's sentence, and each of its words open; a transition seam;
   - More settings; the View menu with safe zones on; the key;
   - each slideover (Library, Exports, Settings);
   - ready, a seam and first run in the smallest window (720×560);
-  - the sign-in window, alone and with an error; the prompt window.
+  - the sign-in window, alone and with an error; the prompt window;
+  - ready with motion, where the signature is the WebGL sticker.
 - **Rules:** tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and `best-practice`. A violation fails the
   job. "Needs review" results are listed at the end of the log for a person to check; they do not fail it. Most are
   colour contrast where text sits on a gradient, a picture or an overlay, which axe cannot measure.
