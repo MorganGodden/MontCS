@@ -172,7 +172,7 @@ function keyWave(e: KeyboardEvent) {
 </script>
 
 <template>
-  <section aria-label="Timeline" class="min-w-0 rounded-xl border border-default bg-muted px-5 pt-4 pb-5 md:col-span-full">
+  <section aria-label="Timeline" class="min-w-0 rounded-xl border border-default bg-muted px-5 pt-4 pb-5">
     <header class="mb-3 flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-[11px] tracking-wider text-muted uppercase">
       <span class="text-highlighted">Timeline</span>
       <span class="flex items-center gap-1.5"><i class="h-3 w-0.5 bg-primary" />Drop<span class="max-sm:hidden">&nbsp;· click the song to move it</span></span>

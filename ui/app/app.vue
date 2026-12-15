@@ -47,49 +47,54 @@ onUnmounted(() => clearInterval(timer))
 
 <template>
   <UApp :tooltip="{ delayDuration: 300 }">
-    <main
-      class="mx-auto grid max-w-330 grid-cols-[minmax(0,1fr)] items-start gap-x-12 gap-y-8 p-4 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] md:p-8"
-      :class="{ 'min-h-screen outline-2 -outline-offset-8 outline-dashed outline-primary': over }"
-    >
-      <StagePreview />
-      <section class="max-md:order-first">
-        <div class="mb-6 flex items-center justify-between gap-4">
-          <h1 class="flex items-center gap-2 font-mono text-xs font-medium tracking-[.2em] text-muted uppercase">
-            <i class="size-2 rounded-full bg-primary" aria-hidden="true" />CS2 montage
-          </h1>
-          <div class="flex items-center gap-2">
-            <UButton v-if="state?.licensed" variant="ghost" size="sm" class="min-h-9 font-mono text-xs text-muted" @click="signOut">Sign out</UButton>
-            <UButton v-if="state?.videos.length" variant="outline" size="sm" icon="i-lucide-film" aria-haspopup="dialog" class="min-h-9 font-mono text-xs" @click="openStep = 'finished'">
-              Exports <span class="rounded-sm bg-white/10 px-1.5 text-muted tabular-nums">{{ state.videos.length }}</span>
-            </UButton>
-          </div>
+    <!-- The page scrolls above the timeline, which stays at the bottom of the window. The scrolling part is a size
+         container, so the preview can fit itself into the height that is left (100cqh). -->
+    <div class="flex h-dvh flex-col" :class="{ 'outline-2 -outline-offset-8 outline-dashed outline-primary': over }">
+      <main class="min-h-0 flex-1 overflow-y-auto [container-type:size]">
+        <div class="mx-auto grid max-w-330 grid-cols-[minmax(0,1fr)] items-start gap-x-12 gap-y-8 p-4 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] md:p-8">
+          <StagePreview />
+          <section class="max-md:order-first">
+            <div class="mb-6 flex items-center justify-between gap-4">
+              <h1 class="flex items-center gap-2 font-mono text-xs font-medium tracking-[.2em] text-muted uppercase">
+                <i class="size-2 rounded-full bg-primary" aria-hidden="true" />CS2 montage
+              </h1>
+              <div class="flex items-center gap-2">
+                <UButton v-if="state?.licensed" variant="ghost" size="sm" class="min-h-9 font-mono text-xs text-muted" @click="signOut">Sign out</UButton>
+                <UButton v-if="state?.videos.length" variant="outline" size="sm" icon="i-lucide-film" aria-haspopup="dialog" class="min-h-9 font-mono text-xs" @click="openStep = 'finished'">
+                  Exports <span class="rounded-sm bg-white/10 px-1.5 text-muted tabular-nums">{{ state.videos.length }}</span>
+                </UButton>
+              </div>
+            </div>
+            <NextStep />
+            <div v-if="state && !state.licensed" class="mt-8 border-t border-default pt-6"><LicenseKey /></div>
+            <div v-else-if="state && !state.songs.length" class="mt-8 border-t border-default pt-6"><StepSong /></div>
+            <p v-else-if="state" class="mt-8 max-w-[40ch] border-t border-default pt-6 text-xl leading-[1.6] tracking-tight text-pretty text-dimmed max-md:text-lg">
+              <template v-if="draft?.shots.length">
+                A <span class="font-medium text-highlighted tabular-nums">{{ clock(draft.seconds) }}</span>{{ ' ' }}
+                <button :class="word" aria-haspopup="dialog" :aria-label="`Look: ${look}. Change`" @click="openStep = 'look'">{{ look.split(',')[0] }}</button> cut of{{ ' ' }}
+                <button :class="word" aria-haspopup="dialog" :aria-label="`Clips: ${panels.clips!.now}. Change`" @click="openStep = 'clips'">{{ plural(draft.shots.length, 'clip') }}</button> set to{{ ' ' }}
+                <button :class="word" aria-haspopup="dialog" :aria-label="`Song: ${panels.music!.now}. Change`" @click="openStep = 'music'">{{ songTitle(state.songs.find((x: any) => x.id === draft.song)?.name ?? '') }}</button>.
+              </template>
+              <template v-else>
+                No video yet. Try another <button :class="word" aria-haspopup="dialog" @click="openStep = 'music'">song</button>,{{ ' ' }}
+                your <button :class="word" aria-haspopup="dialog" @click="openStep = 'clips'">clips</button> or the{{ ' ' }}
+                <button :class="word" aria-haspopup="dialog" @click="openStep = 'look'">look</button>.
+              </template>
+            </p>
+            <USlideover v-model:open="open" :title="panel?.title" :description="panel?.now" :ui="{ content: 'sm:max-w-xl', title: 'text-lg font-semibold', description: 'font-mono text-xs' }">
+              <template #body>
+                <StepSong v-if="openStep === 'music'" />
+                <StepClips v-else-if="openStep === 'clips'" />
+                <StepLook v-else-if="openStep === 'look'" />
+                <FinishedVideos v-else-if="openStep === 'finished'" />
+              </template>
+            </USlideover>
+          </section>
         </div>
-        <NextStep />
-        <div v-if="state && !state.licensed" class="mt-8 border-t border-default pt-6"><LicenseKey /></div>
-        <div v-else-if="state && !state.songs.length" class="mt-8 border-t border-default pt-6"><StepSong /></div>
-        <p v-else-if="state" class="mt-8 max-w-[40ch] border-t border-default pt-6 text-xl leading-[1.6] tracking-tight text-pretty text-dimmed max-md:text-lg">
-          <template v-if="draft?.shots.length">
-            A <span class="font-medium text-highlighted tabular-nums">{{ clock(draft.seconds) }}</span>{{ ' ' }}
-            <button :class="word" aria-haspopup="dialog" :aria-label="`Look: ${look}. Change`" @click="openStep = 'look'">{{ look.split(',')[0] }}</button> cut of{{ ' ' }}
-            <button :class="word" aria-haspopup="dialog" :aria-label="`Clips: ${panels.clips!.now}. Change`" @click="openStep = 'clips'">{{ plural(draft.shots.length, 'clip') }}</button> set to{{ ' ' }}
-            <button :class="word" aria-haspopup="dialog" :aria-label="`Song: ${panels.music!.now}. Change`" @click="openStep = 'music'">{{ songTitle(state.songs.find((x: any) => x.id === draft.song)?.name ?? '') }}</button>.
-          </template>
-          <template v-else>
-            No video yet. Try another <button :class="word" aria-haspopup="dialog" @click="openStep = 'music'">song</button>,{{ ' ' }}
-            your <button :class="word" aria-haspopup="dialog" @click="openStep = 'clips'">clips</button> or the{{ ' ' }}
-            <button :class="word" aria-haspopup="dialog" @click="openStep = 'look'">look</button>.
-          </template>
-        </p>
-        <USlideover v-model:open="open" :title="panel?.title" :description="panel?.now" :ui="{ content: 'sm:max-w-xl', title: 'text-lg font-semibold', description: 'font-mono text-xs' }">
-          <template #body>
-            <StepSong v-if="openStep === 'music'" />
-            <StepClips v-else-if="openStep === 'clips'" />
-            <StepLook v-else-if="openStep === 'look'" />
-            <FinishedVideos v-else-if="openStep === 'finished'" />
-          </template>
-        </USlideover>
-      </section>
-      <TimelineStrip v-if="draft?.shots.length && songInfo" />
-    </main>
+      </main>
+      <footer v-if="draft?.shots.length && songInfo" class="shrink-0 border-t border-default bg-default px-4 pt-3 pb-4 md:px-8">
+        <TimelineStrip class="mx-auto max-w-330" />
+      </footer>
+    </div>
   </UApp>
 </template>
