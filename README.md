@@ -40,14 +40,18 @@ To publish a release, put the AppImage and its `.sig` in the server's `releases/
 ## Run
 
 1. Add a song, once. It is reused until you add others.
-2. Press the red button. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
-3. Play the preview, change what you like, export.
+2. Press Get my matches. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
+3. Play the preview, change what you like, then Export video, at the top.
 
-The preview shows every format you export (Look, More options), one above the other when that is both; the vertical one alone is as tall as the window allows, and both together take the same height and no more width. Each has a full screen button in its corner (or double-click it; Space plays, Escape leaves). The volume goes in 1% steps, starts at 10% and stays where you leave it.
+The column on the right describes the video in one sentence ("A 1:04 Velocity cut of 12 clips, set to Night Drive."). Click an underlined word to change it: its choices open under the sentence. Click a clip in the timeline for that clip's own sentence: how it comes in, how it is filmed, and its big kill messages. Speed, effects, transitions and formats are under More settings, beside the state at the top of the column. Songs and matches are in the Library, finished videos in Exports.
+
+The preview shows every format you export, side by side when that is both, fitted to the space and never wider. Each has a full screen button in its corner (or View › Full screen, F, or double-click it; Space plays, Escape leaves). View › Safe zones shows what TikTok covers. The volume goes in 1% steps, starts at 10% and stays where you leave it.
+
+How the page is designed, and the accessibility check every change to it runs (`npm --prefix ui run a11y`): `DESIGN.md`.
 
 ## In the background
 
-Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). When you close CS2 after playing for 5 minutes or more, a small window asks whether to record your highlights; yes brings the main window back and does what the red button does. Settings (the cog) turns the question and the background off, starts MontCS in the background when you log in, and quits it.
+Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). When you close CS2 after playing for 5 minutes or more, a small window asks whether to record your highlights; yes brings the main window back and gets your matches. Settings, at the top, turns the question and the background off, starts MontCS in the background when you log in, and quits it.
 
 - The engine watches for CS2 (`Cs2Watch` in `csdm.py`) and tells the shell on stdout. The CS2 its own recordings open does not count: it runs while a recording does, and inside a headless gamescope, which also never counts. A gamescope with a screen, to play in, does.
 - Without `libayatana-appindicator3` there is no tray icon; opening MontCS again brings the window back.
@@ -61,7 +65,7 @@ Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). 
 
 ## Transitions made from your clips
 
-After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start from the kill: they hold it still for a beat (half a beat in slow songs) so it can be seen, then move on. Every other cut waits at least half a second after a clip's last kill. Switch any of them off under Look. To change one transition, click its marker between two clips in the timeline, or select the clip after it. "Reset transitions" or "Undo my changes" go back to the automatic choice.
+After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start from the kill: they hold it still for a beat (half a beat in slow songs) so it can be seen, then move on. Every other cut waits at least half a second after a clip's last kill. Switch any of them off under More settings. To change one transition, click its marker between two clips in the timeline, or the clip after it, and change how it comes in. "Reset transitions" or "Undo my changes" go back to the automatic choice.
 
 - A video uses each one at most twice (once in Cinematic), with ordinary transitions in between. Cutting on the kill makes clips shorter, so there are fewer of these when your clips only just fill a minute.
 - Looking takes about 15 seconds per clip, once. The first time, it downloads two models (560 MB) to `data/models`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
@@ -70,19 +74,19 @@ After recording, the app looks for what each clip offers: the victim's outline, 
 ## Big kill messages
 
 A kill through smoke or a wall is hard to see. For those clips, the killfeed shows large below the crosshair after each
-kill, pops in and fades out after 1.5 seconds. It is on by itself for smoke kills and wallbangs; select any clip in the
-timeline to switch "Big kill messages" on or off. It is the player's own killfeed rows, found in the picture the same way
+kill, pops in and fades out after 1.5 seconds. It is on by itself for smoke kills and wallbangs; click any clip in the
+timeline and change "with big kill messages on" in its sentence. It is the player's own killfeed rows, found in the picture the same way
 as for the killfeed on vertical (`with_callout` in `edit.py`), and replaces that one for the whole clip.
 
 ## Gun cam
 
-Clips can also be filmed by a free camera that follows you: beside the rifle, facing you, or circling you. In the timeline, select a clip and pick under Camera:
+Clips can also be filmed by a free camera that follows you: beside the rifle, facing you, or circling you. In the timeline, click a clip and change how it is filmed in its sentence:
 
 - Gun cam: the whole clip from the free camera.
 - Gun cam from the kill: first person, then the free camera from just before the last kill.
 - Replay after: the clip in first person, then its last kill again from the free camera, after a white flash. Replays do not count towards the minute.
 
-The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay); switch "Gun cam on the drop" off under Look. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the clip plays in first person.
+The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay); switch "Gun cam on the drop" off under More settings. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the clip plays in first person.
 
 - How it works: the camera's place for every tick comes from the demo (`guncam.py`). Just before CS2 starts, the script CS Demo Manager starts it through (`data/headless.sh`) adds one camera move per tick to the demo's `.dem.json`. CS2 moves the camera only on ticks, so these are recorded at 128 fps, two frames per tick, and rewritten once to keep the frame of each tick that matches the camera (`guncam.steady`).
 - The camera does not know the map, so it can go through walls. Pick another angle then. The demo does not say where the rifle is, only where you are and look, so the rifle camera follows your view: running and recoil move the rifle in the picture, and sometimes out of it.

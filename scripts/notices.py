@@ -35,6 +35,13 @@ def python_packages():
     return parts
 
 
+def fonts():
+    """The page's fonts, bundled by @nuxt/fonts, and Kristi, outlined into the signature (ui/app/utils/signature.ts)."""
+    names = {"geist": "Geist", "geistmono": "Geist Mono", "instrumentserif": "Instrument Serif",
+             "kristi": "Kristi (its letters, outlined into the MontCS signature)"}
+    return [f"{name}, SIL Open Font License 1.1\n\n" + need(ROOT / f"licenses/fonts/{file}.txt") for file, name in names.items()]
+
+
 def main():
     version = subprocess.run([csdm.FFMPEG, "-version"], capture_output=True, text=True, check=True).stdout.split()[2]
     commit = re.search(r"-g([0-9a-f]+)", version)[1]  # n9.1-34-g0cad0744d7-20261214: the build's FFmpeg commit
@@ -53,6 +60,7 @@ def main():
         "- Mask R-CNN ResNet-50 FPN v2 COCO (maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth), torchvision, BSD-3-Clause; "
         "trained on COCO, no separate weights licence stated.",
         "The page (JavaScript packages bundled by Vite)\n\n" + need(ROOT / "ui/.nuxt/licenses.md"),
+        *fonts(),
         *python_packages(),
     ]
     (ROOT / "THIRD_PARTY_NOTICES.txt").write_text(RULE.join(sections) + "\n")

@@ -1,0 +1,125 @@
+// The axe check (DESIGN.md, The axe check): runs axe-core over the built page (ui/.output/public) in each state, with a
+// stand-in engine (engine.py) and a stub of the Tauri bridge, and fails on any violation. "Needs review" results are
+// listed for a person to look at; they do not fail it. Exceptions, each with its reason: exceptions.json.
+//   npm --prefix ui run a11y          builds the page, then checks it
+//   node ui/a11y/check.mjs [shots/]   checks the page as built; with a folder, also saves a picture of each state
+// CHROMIUM_PATH: a Chromium to use in place of Playwright's own. FONTS_CSS: see open().
+import { spawn } from 'node:child_process'
+import { readFileSync, mkdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const require = createRequire(import.meta.url)
+const { chromium } = require('playwright')
+const here = path.dirname(fileURLToPath(import.meta.url))
+const AXE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
+const EXCEPTIONS = JSON.parse(readFileSync(path.join(here, 'exceptions.json'), 'utf8'))
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']
+const PORT = 8765, BASE = `http://127.0.0.1:${PORT}`
+const shots = process.argv[2]
+if (shots) mkdirSync(shots, { recursive: true })
+
+const engine = spawn(process.env.PYTHON || 'python3', [path.join(here, 'engine.py'), path.join(here, '../.output/public'), String(PORT)], { stdio: 'inherit' })
+for (let i = 0; ; i++) {
+  try { await fetch(BASE + '/license'); break } catch { if (i > 50) throw new Error('the stand-in engine did not start') }
+  await new Promise(r => setTimeout(r, 200))
+}
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {})
+
+/** The Tauri bridge, as the shell gives it to the page: the engine's address, settings, and the window's label. */
+function bridge({ label, base }) {
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label }, currentWebview: { windowLabel: label, label } },
+    transformCallback() { return Math.floor(Math.random() * 1e9) }, unregisterCallback() {},
+    async invoke(cmd) {
+      if (cmd === 'engine') return { url: base, token: 'x' }
+      if (cmd === 'settings') return { background: true, ask: true, autostart: false }
+      if (cmd.startsWith('plugin:updater')) throw new Error('no updater here')
+      return null
+    },
+  }
+}
+
+let failed = 0, page
+const results = []
+async function open(scenario, label = 'main', size = { width: 1360, height: 900 }) {
+  await fetch(BASE + '/scenario', { method: 'POST', body: JSON.stringify({ name: scenario }) })
+  await page?.context().close()
+  const context = await browser.newContext({ viewport: size, reducedMotion: 'reduce' })
+  page = await context.newPage()
+  page.on('pageerror', e => console.log(`  page error (${scenario}): ${e.message}`))
+  await page.addInitScript(bridge, { label, base: BASE })
+  // FONTS_CSS: a stylesheet with the faces, where the build could not bundle them (a machine that cannot reach
+  // fonts.google.com); the look then matches the release, which has them
+  if (process.env.FONTS_CSS) await page.addInitScript(href => addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }))), process.env.FONTS_CSS)
+  await page.goto(BASE + '/')
+  await page.waitForSelector(label === 'main' ? 'aside[aria-label="Your video"]' : 'main', { timeout: 20000 })
+  await page.waitForTimeout(900)
+}
+async function check(name) {
+  if (shots) await page.screenshot({ path: path.join(shots, `${name.replace(/[^a-z0-9]+/gi, '-')}.png`) })
+  if (!(await page.evaluate(() => 'axe' in window))) await page.addScriptTag({ content: AXE })
+  const r = await page.evaluate(tags => axe.run(document, { runOnly: { type: 'tag', values: tags } }), TAGS)
+  const excepted = (v, n) => EXCEPTIONS.some(x => x.rule === v.id && n.target.join(' ').includes(x.selector))
+  const violations = r.violations.map(v => ({ ...v, nodes: v.nodes.filter(n => !excepted(v, n)) })).filter(v => v.nodes.length)
+  failed += violations.length
+  results.push({ name, violations: violations.length, review: r.incomplete.map(i => `${i.id} (${i.nodes.length})`) })
+  console.log(`${violations.length ? '✗' : '✓'} ${name}${violations.length ? '' : `: ${r.passes.length} rules pass`}`)
+  for (const v of violations) for (const n of v.nodes.slice(0, 5)) console.log(`    ${v.impact} ${v.id}: ${n.target.join(' ')}\n      ${(n.failureSummary || '').replace(/\s+/g, ' ')}`)
+}
+const step = async (name, fn) => { await fn(); await page.waitForTimeout(350); await check(name) }
+
+try {
+  await open('first-run'); await check('first run')
+  await open('matches'); await check('no matches yet')
+  await open('recording'); await check('recording')
+  await open('short'); await check('not enough clips')
+  await open('ready'); await check('ready')
+  const words = page.locator('aside p button[aria-expanded]')
+  for (let i = 0; i < await words.count(); i++) {
+    const label = await words.nth(i).getAttribute('aria-label')
+    await step(`ready, the choices of "${label.replace(/: [^:]*\. Change it$/, '')}" open`, () => words.nth(i).click())
+    await page.keyboard.press('Escape')
+  }
+  await step('a clip\'s sentence', () => page.locator('[role=option]').nth(3).click())
+  const clipWords = page.locator('aside p button[aria-expanded]')
+  for (let i = 0; i < await clipWords.count(); i++) {
+    const label = await clipWords.nth(i).getAttribute('aria-label')
+    await step(`a clip, the choices of "${label.replace(/: [^:]*\. Change it$/, '')}" open`, () => clipWords.nth(i).click())
+    await page.keyboard.press('Escape')
+  }
+  await step('a seam: the next clip\'s way in', () => page.locator('button[aria-label^="Transition into"]').nth(1).click())
+  await page.getByRole('button', { name: '← The whole video' }).click()
+  await step('More settings', () => page.getByRole('button', { name: 'More settings' }).click())
+  await page.getByRole('button', { name: 'Done' }).click()
+  await step('View, with safe zones on', async () => {
+    await page.getByRole('button', { name: 'View', exact: true }).click()
+    await page.getByRole('menuitemcheckbox', { name: 'TikTok' }).click()
+    await page.getByRole('button', { name: 'View', exact: true }).click()
+  })
+  await page.keyboard.press('Escape')
+  await step('the key', () => page.getByRole('button', { name: 'Key' }).click())
+  await page.keyboard.press('Escape')
+  for (const name of ['Library', 'Exports', 'Settings']) {
+    await step(`the ${name} slideover`, () => page.getByRole('button', { name: new RegExp(`^${name}`) }).first().click())
+    await page.keyboard.press('Escape'); await page.waitForTimeout(300)
+  }
+  await open('ready', 'main', { width: 720, height: 560 }); await check('ready, in the smallest window')
+  await step('a seam, in the smallest window', () => page.locator('button[aria-label^="Transition into"]').nth(1).click())
+  await open('first-run', 'main', { width: 720, height: 560 }); await check('first run, in the smallest window')
+  await open('signed-out', 'sign-in', { width: 480, height: 470 }); await check('the sign-in window')
+  await step('the sign-in window, with an error', async () => {
+    await page.getByLabel('License key').fill('MONTCS-WRONG')
+    await page.evaluate(() => { document.getElementById('sign-in-error').textContent = 'That key is not one MontCS knows. Check it and try again.' })
+  })
+  await open('ready', 'prompt', { width: 460, height: 264 }); await check('the prompt window')
+} finally {
+  await browser.close()
+  engine.kill()
+}
+const review = results.filter(r => r.review.length)
+if (review.length) console.log('\nFor a person to look at (axe could not decide):\n' + review.map(r => `  ${r.name}: ${r.review.join(', ')}`).join('\n'))
+console.log(failed ? `\n${failed} violations.` : `\nNo violations in ${results.length} states.`)
+process.exit(failed ? 1 : 0)
