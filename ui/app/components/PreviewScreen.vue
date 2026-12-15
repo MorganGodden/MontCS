@@ -79,10 +79,11 @@ onUnmounted(() => { document.removeEventListener('fullscreenchange', changed); r
         <!-- the picture itself, as large as fits and in its own shape: in full screen there are bars around it -->
         <div class="relative" :class="vertical ? 'aspect-9/16 w-[min(100cqw,100cqh*9/16)]' : 'aspect-video w-[min(100cqw,100cqh*16/9)]'">
           <canvas v-show="has" ref="canvas" :width="vertical ? 540 : 960" :height="vertical ? 960 : 540" class="block size-full" />
-          <div v-if="card" class="absolute inset-0 grid place-content-center gap-1.5 bg-[radial-gradient(ellipse_at_center,var(--ui-bg-elevated),var(--ui-bg))] p-8 text-center">
-            <strong class="text-2xl leading-tight font-semibold tracking-tight">{{ card.title }}</strong>
-            <span v-for="line in card.lines" :key="line" class="text-sm text-muted">{{ line }}</span>
-            <span v-if="card.small" class="mt-2 font-mono text-[11px] tracking-widest text-dimmed uppercase">{{ card.small }}</span>
+          <!-- in a short picture (the landscape one under the vertical one) only the title and the small line fit -->
+          <div v-if="card" class="absolute inset-0 grid place-content-center gap-1.5 bg-[radial-gradient(ellipse_at_center,var(--ui-bg-elevated),var(--ui-bg))] p-8 text-center [@container(height<11rem)]:gap-0.5 [@container(height<11rem)]:p-3">
+            <strong class="text-2xl leading-tight font-semibold tracking-tight [@container(height<11rem)]:text-base">{{ card.title }}</strong>
+            <span v-for="line in card.lines" :key="line" class="text-sm text-muted [@container(height<11rem)]:hidden">{{ line }}</span>
+            <span v-if="card.small" class="mt-2 font-mono text-[11px] tracking-widest text-dimmed uppercase [@container(height<11rem)]:mt-0">{{ card.small }}</span>
           </div>
           <div v-if="vertical && zones" aria-hidden="true">
             <i class="absolute inset-x-0 top-0 h-[6.8%] bg-red-500/40" />
