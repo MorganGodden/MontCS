@@ -4,7 +4,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { exit } from '@tauri-apps/plugin-process'
 
 type Settings = { background: boolean, ask: boolean, autostart: boolean | null }  // autostart: null when unknown
-const { state, act, length, lengthName, setDefaultLength } = useMontage()
+const { state, act, api, refresh, length, lengthName, setDefaultLength } = useMontage()
+const signOut = () => act(async () => {
+  if (!confirm('Sign out of MontCS on this PC? Your clips and videos stay here, and this PC\'s place on your license is freed. Enter your key to sign in again.')) return
+  await api('/license', { method: 'DELETE' })
+  await refresh()
+})
 // The default video length is the page's own setting (kept in localStorage), so it is there without the shell too.
 const lengths = computed(() => (state.value?.lengths ?? []).map((s: number) => ({ value: s, label: lengthName(s) })))
 const defaultLength = computed({ get: () => length.value ?? state.value?.minimum, set: (s: number) => setDefaultLength(s === state.value?.minimum ? null : s) })
@@ -24,7 +29,7 @@ const quit = () => act(async () => {
   <div v-if="state" class="mb-6 grid gap-1.5 border-b border-default pb-6">
     <span id="length-label" class="text-sm font-medium text-highlighted">How long a video is</span>
     <USelect v-model="defaultLength" :items="lengths" aria-labelledby="length-label" aria-describedby="length-help" class="w-56" />
-    <span id="length-help" class="text-sm text-muted">At least this long: MontCS adds clips until it is. To change it for one video, click its length in the sentence that describes it.</span>
+    <span id="length-help" class="text-sm text-muted">At least this long: MontCS adds clips until it is. To change it for one video, click its length in the sentence in the column.</span>
   </div>
   <div v-if="now" class="space-y-6">
     <USwitch
@@ -43,8 +48,13 @@ const quit = () => act(async () => {
       @update:model-value="change('autostart', $event)"
     />
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-default pt-6">
-      <UButton icon="i-lucide-power" @click="quit">Quit MontCS</UButton>
+      <UButton variant="outline" class="h-10 px-4 text-highlighted ring-(--color-outline)" @click="quit">Quit MontCS</UButton>
       <span class="text-sm text-muted">Or use the tray icon.</span>
     </div>
   </div>
+  <section v-if="state?.licensed" aria-labelledby="account" class="mt-6 border-t border-default pt-6">
+    <h3 id="account" class="mb-1.5 font-serif text-[22px] text-highlighted">Account</h3>
+    <p class="mb-3 text-[13px] text-muted">Signing out frees this PC's place on your license. Your clips and videos stay here.</p>
+    <UButton variant="outline" class="h-10 px-4 text-highlighted ring-(--color-outline)" @click="signOut">Sign out</UButton>
+  </section>
 </template>

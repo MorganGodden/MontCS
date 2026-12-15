@@ -30,25 +30,24 @@ async function activate() {
 </script>
 
 <template>
-  <main :class="alone ? 'flex h-dvh flex-col justify-center gap-5 p-7' : 'grid gap-4'">
+  <main :class="alone ? 'flex h-dvh flex-col justify-center gap-5 px-7 py-6' : 'grid gap-4'">
     <div v-if="alone">
-      <h1 class="mb-1.5 flex items-center gap-2.5 text-xl leading-tight font-semibold tracking-tight text-highlighted">
-        <i class="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />Sign in to MontCS
-      </h1>
-      <p class="text-sm leading-relaxed text-pretty text-muted">
+      <h1><TheSignature :width="132" label="MontCS" class="-ms-1" /></h1>
+      <h2 class="mt-1.5 font-serif text-[32px] leading-[1.08] text-highlighted">Sign in to MontCS.</h2>
+      <p class="mt-1.5 text-sm leading-relaxed text-pretty text-muted">
         Enter your license key. It is on the page you bought MontCS on. Videos are planned on the MontCS server, so this needs an internet connection.
       </p>
     </div>
     <p v-if="why" class="text-sm leading-snug text-pretty text-warning">{{ why }}</p>
-    <form class="grid gap-2.5" @submit.prevent="activate">
-      <UInput
-        v-model="key" size="lg" class="w-full" :ui="{ base: 'font-mono' }" aria-label="License key" :autofocus="alone"
-        placeholder="MONTCS-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" :aria-invalid="!!error" aria-describedby="sign-in-error"
-      />
-      <div class="flex items-center gap-3">
-        <UButton type="submit" size="lg" color="primary" variant="solid" class="font-semibold text-black" :loading="busy || !ready" :disabled="!key.trim() || !ready">
-          Sign in
-        </UButton>
+    <form class="grid gap-3" @submit.prevent="activate">
+      <label for="license-key" class="text-[13px] text-muted">License key</label>
+      <input
+        id="license-key" v-model="key" :autofocus="alone" placeholder="MONTCS-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false"
+        :aria-invalid="!!error" aria-describedby="sign-in-error"
+        class="h-11 border-0 border-b border-primary bg-transparent px-0.5 font-mono text-lg text-highlighted outline-none placeholder:text-dimmed"
+      >
+      <div class="mt-1 flex items-center gap-4">
+        <GoldButton type="submit" :disabled="!key.trim() || !ready || busy">{{ busy ? 'Signing in' : 'Sign in' }}</GoldButton>
         <span v-if="!ready && !error" class="text-xs text-muted">Starting MontCS</span>
       </div>
       <p id="sign-in-error" class="min-h-10 text-sm leading-snug text-error" role="alert">{{ error }}</p>

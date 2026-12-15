@@ -1,38 +1,77 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
 
-/* @nuxt/fonts downloads these at build time and bundles them, so the page stays offline */
+/* Ink, paper and gold (DESIGN.md, Tokens). @nuxt/fonts downloads the faces at build time and bundles them. */
 @theme static {
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
-  --color-signal-50: #fff4ec;
-  --color-signal-100: #ffe5d2;
-  --color-signal-200: #ffc7a3;
-  --color-signal-300: #ffa06a;
-  --color-signal-400: #ff7f3d;
-  --color-signal-500: #ff6a1a;
-  --color-signal-600: #f04f06;
-  --color-signal-700: #c73a07;
-  --color-signal-800: #9e300e;
-  --color-signal-900: #7f2a0f;
-  --color-signal-950: #451205;
+  --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  /* gold, the interface's one colour; 400 is the flat gold of marks */
+  --color-gold-50: #fbf6e8;
+  --color-gold-100: #f6e9c6;
+  --color-gold-200: #f0d690;
+  --color-gold-300: #e8c977;
+  --color-gold-400: #dcb866;
+  --color-gold-500: #c9a24f;
+  --color-gold-600: #a67a2c;
+  --color-gold-700: #8a6a28;
+  --color-gold-800: #6b4f1c;
+  --color-gold-900: #4a3714;
+  --color-gold-950: #2a1f0b;
+  --color-outline: #78746b;   /* underlines under words, radios: shows state, 4.18:1 on ink */
+  --color-underline: #8a7445; /* a word's underline while it is closed */
 }
 
-/* graphite, not slate: the footage is the only colourful thing on screen */
 .dark {
-  --ui-bg: #0c0c0e;
-  --ui-bg-muted: #131316;
-  --ui-bg-elevated: #16161a;
-  --ui-bg-accented: #232329;
-  --ui-border: #222227;
-  --ui-border-muted: #1a1a1e;
-  --ui-border-accented: #34343b;
-  --ui-text-muted: #a1a1aa;
-  --ui-text-dimmed: #85858f;
-  --ui-radius: 0.375rem;
+  --ui-bg: #0d0d0c;            /* ink: the page and the stage */
+  --ui-bg-muted: #0d0d0c;
+  --ui-bg-elevated: #151513;   /* raised: menus, slideovers, lanes */
+  --ui-bg-accented: #1f1e1b;   /* hover */
+  --ui-border: #2b2a26;        /* rules */
+  --ui-border-muted: #2b2a26;
+  --ui-border-accented: #3b3a35;
+  --ui-text-highlighted: #f2eee6; /* paper */
+  --ui-text: #dcd8cf;
+  --ui-text-toned: #dcd8cf;
+  --ui-text-muted: #a8a399;
+  --ui-text-dimmed: #8c887f;
+  --ui-error: #f0968c;
+  --ui-warning: #e6c36a;
+  --ui-radius: 0.25rem;
 }
 
 body { -webkit-font-smoothing: antialiased; }
-/* The page scrolls inside itself, above the timeline (app.vue); the window never does, whatever pokes out of it. */
+/* The page scrolls inside its regions; the window never does, whatever pokes out of it. */
 html, body { overflow: hidden; }
-::selection { background: var(--color-signal-500); color: #000; }
+::selection { background: var(--color-gold-400); color: #0d0d0c; }
+:focus-visible { outline: 2px solid var(--ui-text-highlighted); outline-offset: 3px; }
+
+/* The one gold button: a dark face whose only metal is its edge (DESIGN.md, Parts: F). */
+.gold-edge {
+  position: relative; border: 1px solid transparent; border-radius: 4px; font-weight: 600; white-space: nowrap; color: #ecd08a; cursor: pointer;
+  background: linear-gradient(var(--ui-bg-elevated), var(--ui-bg-elevated)) padding-box, linear-gradient(120deg, #f6e3a6, #9c7127 45%, #e8c977 70%, #a67a2c) border-box;
+  transition: box-shadow .2s, background .2s;
+}
+.gold-edge:hover:not(:disabled) {
+  background: linear-gradient(#1f1d17, #1f1d17) padding-box, linear-gradient(120deg, #f6e3a6, #9c7127 45%, #e8c977 70%, #a67a2c) border-box;
+  box-shadow: 0 0 20px rgb(220 184 102 / .2);
+}
+.gold-edge:active:not(:disabled) { color: #f6e3a6; }
+.gold-edge:disabled { opacity: .55; cursor: not-allowed; }
+
+/* The signature sticker's peel (TheSignature): --t is how far the top-right corner is lifted, of the width --w. */
+@property --t { syntax: '<number>'; inherits: true; initial-value: 0; }
+.peel { position: relative; display: block; --t: 0; --q: calc(var(--t) * var(--w) * 1px); transition: --t .55s cubic-bezier(.2, .8, .2, 1); }
+.peel:hover { --t: .21; }
+.peel-front { position: absolute; inset: 0; clip-path: polygon(0 0, calc(100% - var(--q)) 0, 100% var(--q), 100% 100%, 0 100%); }
+.peel-back {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0;
+  transform: translate(calc(var(--w) * 1px - var(--q)), calc(var(--q) - var(--w) * 1px)) rotate(-90deg) scaleX(-1);
+  clip-path: polygon(calc(100% - var(--q)) 0, 100% 0, 100% var(--q)); filter: drop-shadow(-3px 4px 5px rgb(0 0 0 / .55));
+}
+.peel svg { display: block; width: 100%; height: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; animation: none !important; }
+  .peel:hover { --t: 0; }
+}

@@ -10,21 +10,17 @@ onUnmounted(() => removeEventListener('keydown', key))
 </script>
 
 <template>
-  <main class="flex h-dvh flex-col justify-between gap-4 p-6">
+  <main class="flex h-dvh flex-col justify-between gap-3 px-6 pt-5 pb-5">
     <div>
-      <h1 class="mb-1.5 flex items-center gap-2.5 text-xl leading-tight font-semibold tracking-tight text-highlighted">
-        <i class="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />Make a video of your highlights?
-      </h1>
-      <p class="text-sm leading-relaxed text-pretty text-muted">
-        MontCS gets the matches you just played from Steam, picks your best clips and records them. CS2 opens by itself for that.
-      </p>
+      <h1 class="sr-only">MontCS</h1>
+      <TheSignature :width="120" label="" aria-hidden="true" class="-ms-1" />
+      <h2 class="mt-1 font-serif text-[28px] leading-[1.1] text-highlighted">Make a video of your highlights?</h2>
+      <p class="mt-1.5 text-sm leading-relaxed text-pretty text-muted">MontCS gets the matches you just played from Steam, picks your best clips and records them. CS2 opens by itself for that.</p>
     </div>
-    <div class="flex items-center gap-2">
-      <UButton color="primary" variant="solid" size="lg" trailing-icon="i-lucide-circle-dot" class="font-semibold text-black" autofocus @click="answer('record')">
-        Record highlights
-      </UButton>
-      <UButton variant="ghost" size="lg" @click="answer('later')">Not now</UButton>
-      <UButton variant="link" color="neutral" size="sm" class="ml-auto text-dimmed" @click="answer('never')">Don't ask again</UButton>
+    <div class="flex items-center gap-5">
+      <GoldButton autofocus @click="answer('record')">Record highlights</GoldButton>
+      <UButton class="text-muted hover:text-highlighted" @click="answer('later')">Not now</UButton>
+      <UButton class="ms-auto text-[13px] text-dimmed hover:text-muted" @click="answer('never')">Don't ask again</UButton>
     </div>
   </main>
 </template>
