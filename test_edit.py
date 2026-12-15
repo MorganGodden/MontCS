@@ -414,6 +414,7 @@ def test_remote():
                 raise AssertionError("planned without a license")
             except remote.Refused as error:
                 assert str(error) == "This license is not active any more." and not remote.licensed()
+                assert remote.why_forgotten == str(error)  # what the sign-in window says
             try:
                 remote.plan({"q": 3})
                 raise AssertionError("planned without a license")
