@@ -184,6 +184,11 @@ def find_song(song):
     return found or abort(404)
 
 
+@lru_cache(maxsize=256)
+def preview_index(path, _modified):
+    return edit.preview_index(path)
+
+
 @lru_cache(maxsize=64)
 def read_beats(path):
     return edit.analyse_music(path)
@@ -342,6 +347,11 @@ def song_info(song):
 @app.get("/files/<kind>/<name>")
 def files(kind, name):
     folder = {"music": MUSIC, "out": OUT, "preview": PREVIEW, "radar": DATA / "radar"}.get(kind) or abort(404)
+    if kind == "preview" and name.endswith(".index.json"):  # how to decode a preview file frame by frame
+        video = PREVIEW / f"{name.removesuffix('.index.json')}.mp4"
+        if video.parent != PREVIEW or not video.is_file():
+            abort(404)
+        return jsonify(preview_index(video, video.stat().st_mtime))
     if kind == "radar" and Path(name).stem in flight.RADARS:
         flight.relief(Path(name).stem)  # made the first time it is needed
     return send_from_directory(folder, name, as_attachment="download" in request.args)
