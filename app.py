@@ -219,11 +219,21 @@ def emphasised(clip, chosen):
     return chosen.get(clip["id"], any(tag.split()[-1] in edit.EMPHASIS_TAGS for tag in clip["tags"]))
 
 
+def length_words(seconds):
+    """How long a video is, before the word "video": one-minute, 45-second, 2-minute."""
+    if seconds == edit.MIN_SECONDS:
+        return "one-minute"
+    return f"{seconds // 60}-minute" if seconds % 60 == 0 else f"{seconds}-second"
+
+
 def choose(body):
     """Turn the person's choices into one video. Anything they left open (None) is decided here."""
     off, style, song, drop = body.get("off") or [], body.get("style"), body.get("song"), body.get("drop")
     if drop is not None and not isinstance(drop, int):
         raise ValueError("The drop has to be the start of a bar")
+    seconds = body.get("seconds")  # how long the video should be at least; None: the planner's own minute
+    if seconds is not None and (type(seconds) is not int or not edit.SHORTEST_VIDEO <= seconds <= edit.LONGEST_VIDEO):
+        raise ValueError(f"A video can last {edit.SHORTEST_VIDEO} to {edit.LONGEST_VIDEO} seconds")
     timing = body.get("timing")
     if style not in (None, *edit.PRESETS) or timing not in (None, *edit.TIMINGS) or not set(off) <= {*edit.EFFECTS, *moves.MOVES}:
         raise ValueError("Unknown style, timing or effect")
@@ -247,11 +257,13 @@ def choose(body):
     # The planner is on the server: it gets what it reads of each clip (no files), the songs' beats and the choices.
     best = remote.plan({
         "choice": {"song": song, "style": style, "timing": timing, "off": off, "drop": drop, "order": body.get("order"),
-                   "cuts": cuts, "cams": cams},
+                   "cuts": cuts, "cams": cams, **({"seconds": seconds} if seconds else {})},
         "clips": [{k: c[k] for k in PLAN_FIELDS} for c in usable],
         "songs": [{"id": s, "uses": all_songs[s]["uses"], "music": {k: read_beats(find_song(s))[k] for k in ("beats", "bars", "drop")}}
                   for s in ([song] if song else all_songs)]})
     best["usable"] = {c["id"]: c for c in usable}
+    best["minimum"] = seconds or edit.MIN_SECONDS
+    best["maximum"] = edit.longest(best["minimum"])
     # one per shot: a replay is its clip again, with the camera it is filmed from
     best["clips"] = [{**best["usable"][s["parent"] or s["id"]], "camera": s["camera"], "parent": s["parent"]}
                      for s in best["line"]["shots"]] if best["line"] else []
@@ -263,18 +275,18 @@ def choose(body):
 
 def problem(body, best, usable, all_songs):
     """Why this can't be a video yet, or an empty string."""
-    seconds = best["seconds"]
-    if seconds > edit.MAX_SECONDS and body.get("order"):
-        return f"That is over {edit.MAX_SECONDS} seconds. Leave a clip out."
-    if seconds >= edit.MIN_SECONDS:
+    seconds, want = best["seconds"], best["minimum"]
+    if seconds > best["maximum"] and body.get("order"):
+        return f"That is over {best['maximum']} seconds. Leave a clip out."
+    if seconds >= want:
         return ""
     if not usable:
         return "You have no unused clips."
     if not best["line"]:
         return "The song is too short around the drop. Move the drop or pick another song."
     if len(best["clips"]) < len(usable):
-        return "This song has no room for a full minute around the drop. Move the drop or pick another song."
-    text = f"You are {ceil(edit.MIN_SECONDS - seconds)} seconds of clips short of a one-minute video."
+        return f"This song has no room for a {length_words(want)} video around the drop. Move the drop or pick another song."
+    text = f"You are {ceil(want - seconds)} seconds of clips short of a {length_words(want)} video."
     if body.get("song") or body.get("style"):
         other = choose({**body, "song": None, "style": None, "drop": None, "order": None})
         if not other["problem"]:
@@ -346,7 +358,7 @@ def state():
     return jsonify(clips=clips, matches=[{k: m[k] for k in ("id", "map", "date")} for m in matches()], songs=songs(),
                    videos=videos(), jobs=[job_view(j) for j in jobs[-12:]], sizes=SIZES, effects=edit.EFFECTS, moves=moves.MOVES, ordinary=ORDINARY_NAMES,
                    shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS, licensed=remote.licensed(),
-                   minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS,
+                   minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS, lengths=edit.LENGTHS,
                    styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
 
 
@@ -403,6 +415,7 @@ def show_draft():
         # what the timeline can offer for the cut into this shot: the server's transitions from clips, and the ordinary ones
         shot.update(kind=edit.kind_of(shot["transition"]), fits=best["fits"][i] + list(edit.ORDINARY))
     return jsonify(song=best["song"], style=best["style"], seconds=best["seconds"], problem=best["problem"],
+                   minimum=best["minimum"], maximum=best["maximum"],
                    shots=shots, spare=[i for i in best["usable"] if i not in {s["id"] for s in shots}],
                    missing=len(missing), record_seconds=30 * len({c["demo"] for c in missing}) + 6 * seconds,
                    preset={k: v for k, v in best["preset"].items() if k not in ("transitions", "drop", "moves")}, hold=moves.HOLD)

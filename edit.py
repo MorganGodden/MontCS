@@ -78,6 +78,15 @@ ORDINARY = {"cut": CUT, "dissolve": ("fade", 24), "white": ("fadewhite", 10), "s
             "rise": ("smoothup", 16), "zoom": ("zoomin", 16), "blur": ("hblur", 16)}
 FORMATS = ("landscape", "vertical")
 MIN_SECONDS, MAX_SECONDS = 61, 90  # a little over a minute, so rounding never drops an upload below it
+# How long a video should be at least: what the page offers, and what the server accepts. MIN_SECONDS is the default.
+LENGTHS, SHORTEST_VIDEO, LONGEST_VIDEO = (30, 45, MIN_SECONDS, 90, 120, 180), 15, 600
+
+
+def longest(seconds):
+    """How long a video planned for at least this long may get when its clips are picked by hand."""
+    return round(seconds * MAX_SECONDS / MIN_SECONDS)
+
+
 # Where CS2 draws the killfeed at 1080p: right edge, highest and lowest line, row distance, most rows to show.
 # shortcut: measured with this machine's HUD settings, other HUD scales need other numbers
 FEED_RIGHT, FEED_TOP, FEED_BOTTOM, FEED_STEP, FEED_ROWS = 1642, 172, 400, 34, 5

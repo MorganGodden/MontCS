@@ -35,9 +35,9 @@ const next = computed(() => {
     detail = 'This downloads your recent matchmaking games from Steam, picks your best clips and records them. CS2 opens by itself, so close it first.'
     go = ['Start', () => start(true), 'i-lucide-download']
   } else if (problem.value || !d) {
-    title = d && d.seconds < s.minimum ? 'Not enough clips for a video yet' : 'This video needs a change'
+    title = d && d.seconds < d.minimum ? 'Not enough clips for a video yet' : 'This video needs a change'
     detail = problem.value + (title.startsWith('Not') ? ' Play some more matches, then check again. New clips are recorded in CS2 automatically.' : '')
-    part = Math.min((d?.seconds ?? 0) / s.minimum, 1); short = true
+    part = Math.min((d?.seconds ?? 0) / (d?.minimum ?? s.minimum), 1); short = true
     go = ['Check for new matches', () => start(true), 'i-lucide-refresh-cw']
   } else if (d.missing) {
     title = `Your next video needs ${plural(d.missing, 'recording')}`
