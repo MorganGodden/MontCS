@@ -96,6 +96,68 @@ def cs2_running():
     return subprocess.run(["pgrep", "-x", "cs2"], stdout=subprocess.DEVNULL).returncode == 0
 
 
+# --- Noticing the player close CS2 ---------------------------------------
+# The shell asks whether to record highlights once the player is done playing. The CS2 runs a recording starts close
+# too, several times per recording, and must not count: they run while `recording` is set, and in a headless gamescope.
+
+recording = False  # set while a recording may have CS2 open
+PLAYED = 5 * 60  # seconds CS2 has to run for a match to have been played in it; shorter runs ask nothing
+
+
+def cs2_runs():
+    """{pid: when it started, in seconds since boot} of the processes called cs2, as pgrep -x cs2 finds them."""
+    found = {}
+    for proc in Path("/proc").iterdir():
+        try:
+            if proc.name.isdigit() and (proc / "comm").read_text() == "cs2\n":
+                # after the name, which is in brackets and may hold ") " itself: state is the first field, starttime the 20th
+                stat = (proc / "stat").read_text().rsplit(") ", 1)[1].split()
+                if stat[0] != "Z":  # a zombie has ended, its parent just has not noticed yet
+                    found[int(proc.name)] = int(stat[19]) / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError):  # gone in the meantime
+            continue
+    return found
+
+
+def uptime():
+    return float(Path("/proc/uptime").read_text().split()[0])
+
+
+def headless(pid):
+    """Whether a process runs inside a gamescope without a screen, as recordings do (write_launcher): nobody plays
+    there. A gamescope with a screen, which some players play in, does not count."""
+    while pid > 1:
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+            if Path(args[0]).name == "gamescope" and ("--headless" in args or "--backend=headless" in args
+                                                     or ("--backend", "headless") in zip(args, args[1:])):
+                return True
+            pid = int(re.search(r"^PPid:\s*(\d+)", Path(f"/proc/{pid}/status").read_text(), re.M)[1])
+        except (OSError, TypeError):  # gone, or not ours to read
+            return False
+    return False
+
+
+class Cs2Watch:
+    """Follows each CS2 process from one look to the next, and says when the player has closed one they played in:
+    it ran for PLAYED seconds or more, and never while a recording ran or inside a headless gamescope."""
+
+    def __init__(self):
+        self.seen = {}  # (pid, when it started): whether the player is the one playing it
+
+    def update(self, runs, ours, now):
+        """runs: as cs2_runs() gives them; ours: the pids among them a recording opened; now: seconds since boot.
+        True when the player has just closed CS2."""
+        running = set(runs.items())
+        closed = any(theirs and now - run[1] >= PLAYED for run, theirs in self.seen.items() if run not in running)
+        self.seen = {run: self.seen.get(run, True) and run[0] not in ours for run in running}
+        return closed
+
+    def look(self):
+        runs = cs2_runs()
+        return self.update(runs, {pid for pid in runs if recording or headless(pid)}, uptime())
+
+
 def restore_settings():
     """Undo what a recording leaves behind. Safe to call at any time; does nothing without a backup."""
     if cs2_running():
@@ -331,6 +393,7 @@ def record(demo, player, shots, progress=lambda text, **_: None):
 
 def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
     """tracks: {id(shot): csdm actions} for the shots filmed by a free camera instead of the player's eyes."""
+    global recording
     tracks = tracks or {}
     if not restore_settings():  # also refuses here: csdm force-closes a running game
         raise Blocked("CS2 is running. Close it first, recording would force-close your game.")
@@ -362,6 +425,7 @@ def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
     sink = subprocess.run(["pactl", "load-module", "module-null-sink", "sink_name=cs2montage",
                            f"sink_properties=device.description={SILENT}"], capture_output=True, text=True)
     backup_settings()
+    recording = True  # the CS2 this opens is not the player's: closing it asks nothing (Cs2Watch)
     try:
         CAMERAS.unlink(missing_ok=True)
         if not write_launcher(size) and tracks:  # restore_settings undoes the launcher
@@ -383,6 +447,7 @@ def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
             if found:
                 found.replace(clip_path(demo, player, s))
     finally:
+        recording = False
         CAMERAS.unlink(missing_ok=True)
         restore_settings()
         shutil.rmtree(out, ignore_errors=True)

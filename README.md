@@ -4,7 +4,7 @@ Turns your CS2 matches into vertical videos of at least a minute, cut to the bea
 
 ## Set up (Linux, native CS2)
 
-Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
+Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`), `libayatana-appindicator3` (the tray icon; to build, its `-dev` package) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
 
 ```sh
 git clone https://github.com/MorganGodden/MontCS && cd MontCS
@@ -14,7 +14,7 @@ npm --prefix ui exec -- tauri dev   # the MontCS window; the page reloads on eve
 
 Your Steam account is read from the local Steam install; nothing needs configuring. Everything the app makes (demos, clips, songs, videos) goes in `data/`; installed copies use `~/.local/share/app.montcs.desktop/library` instead.
 
-The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Closing the window closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops.
+The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Quitting MontCS closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops. Closing the window only hides it while MontCS runs in the background (below).
 
 ### License and server
 
@@ -42,6 +42,15 @@ To publish a release, put the AppImage and its `.sig` in the server's `releases/
 1. Add a song, once. It is reused until you add others.
 2. Press the red button. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
 3. Play the preview, change what you like, export.
+
+The preview shows every format you export (Look, More options), side by side when that is both; the vertical one is as tall as the window allows. Each has a full screen button in its corner (or double-click it; Space plays, Escape leaves). The volume goes in 1% steps, starts at 10% and stays where you leave it.
+
+## In the background
+
+Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). When you close CS2 after playing for 5 minutes or more, a small window asks whether to record your highlights; yes brings the main window back and does what the red button does. Settings (the cog) turns the question and the background off, starts MontCS in the background when you log in, and quits it.
+
+- The engine watches for CS2 (`Cs2Watch` in `csdm.py`) and tells the shell on stdout. The CS2 its own recordings open does not count: it runs while a recording does, and inside a headless gamescope, which also never counts. A gamescope with a screen, to play in, does.
+- Without `libayatana-appindicator3` there is no tray icon; opening MontCS again brings the window back.
 
 ## What gets used
 

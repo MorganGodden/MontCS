@@ -2,9 +2,11 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -278,6 +280,50 @@ def test_engine_lifecycle():
             assert engine.wait(timeout=15) == 0
         finally:
             engine.kill()
+
+
+def test_cs2_watch():
+    """Asks after the player closes a CS2 they played in; not after a short run, a recording's or a headless one's."""
+    played = csdm.PLAYED
+    watch = csdm.Cs2Watch()
+    assert not watch.update({10: 100}, set(), 200) and not watch.update({10: 100}, set(), 100 + played)
+    assert watch.update({}, set(), 103 + played) and not watch.update({}, set(), 106 + played)  # once
+    watch.update({11: 100}, set(), 101)
+    assert not watch.update({}, set(), 100 + played - 10)  # only opened for a moment
+    for ours in ({12}, set()):  # a recording's CS2, also when the recording is over before CS2 has closed
+        watch.update({12: 100}, ours, 200)
+    assert not watch.update({}, set(), 200 + played)
+    # the player starts their own CS2 while a recording's is still closing: theirs counts, the recording's does not
+    watch.update({13: 100}, {13}, 200)
+    watch.update({13: 100, 14: 201}, {13}, 203)
+    assert not watch.update({14: 201}, set(), 206) and watch.update({}, set(), 201 + played)
+    # a pid used again by a new CS2 is a new run
+    watch.update({15: 100}, set(), 100 + played)
+    assert watch.update({15: 105 + played}, set(), 106 + played)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cs2 = Path(tmp) / "cs2"
+        cs2.symlink_to(shutil.which("sleep"))  # a process is called by the name of the file it runs
+        game = subprocess.Popen([cs2, "30"])
+        try:
+            assert abs(csdm.cs2_runs()[game.pid] - csdm.uptime()) < 5 and not csdm.headless(game.pid)
+        finally:
+            game.kill()
+            game.wait()
+        # a gamescope without a screen (as write_launcher starts) and one with: only the first is not the player's
+        for backend, alone in (("headless", True), ("wayland", False)):
+            scope = subprocess.Popen(["bash", "-c", f'exec -a gamescope "$0" -c "import subprocess; subprocess.run([\'{cs2}\', \'30\'])" --backend {backend}',
+                                      sys.executable])
+            try:
+                for _ in range(50):
+                    if child := [p for p in csdm.cs2_runs() if p != game.pid]:
+                        break
+                    time.sleep(0.1)
+                assert len(child) == 1 and csdm.headless(child[0]) == alone
+            finally:
+                subprocess.run(["pkill", "-P", str(scope.pid)])
+                scope.kill()
+                scope.wait()
 
 
 def test_remote():
