@@ -23,6 +23,7 @@ OFFLINE = "MontCS needs an internet connection to plan your video. Check your co
 lock = threading.Lock()
 token = None
 answers = OrderedDict()  # the last plans, by what was asked: an export right after its preview asks nothing new
+why_forgotten = ""  # what the server said when it stopped taking this PC's key (cancelled, refunded, signed out elsewhere)
 
 
 class Refused(ValueError):
@@ -56,20 +57,20 @@ def licensed():
     return LICENSE.exists()
 
 
-def _forget():
-    global token
-    token = None
+def _forget(why=""):
+    global token, why_forgotten
+    token, why_forgotten = None, why
     LICENSE.unlink(missing_ok=True)
 
 
 def activate(key):
     """Use a license key on this PC."""
-    global token
+    global token, why_forgotten
     found = _post("/v1/activate", {"key": key.strip(), "name": socket.gethostname()})
     with lock:
         LICENSE.write_text(json.dumps({"key": key.strip(), "activation": found["activation"]}))
         LICENSE.chmod(0o600)
-        token = found["token"]
+        token, why_forgotten = found["token"], ""
 
 
 def sign_out():
@@ -91,7 +92,7 @@ def _token(fresh=False):
             token = _post("/v1/token", json.loads(LICENSE.read_text()))["token"]
         except Refused as error:
             if error.status == 403:  # signed out elsewhere, cancelled or refunded: the key has to be entered again
-                _forget()
+                _forget(str(error))
             raise
         return token
 
@@ -112,7 +113,7 @@ def plan(request):
                 continue  # the token ran out: once more with a new one
             if error.status == 403:
                 with lock:
-                    _forget()
+                    _forget(str(error))
             raise
     answers[asked] = answer
     while len(answers) > 16:

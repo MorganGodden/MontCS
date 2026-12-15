@@ -350,6 +350,12 @@ def state():
                    styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
 
 
+@app.get("/license")
+def license_state():
+    """Whether this PC is signed in, and if the server stopped taking its key, what it said. For the sign-in window."""
+    return jsonify(licensed=remote.licensed(), why=remote.why_forgotten)
+
+
 @app.post("/license")
 def add_license():
     remote.activate(str(request.get_json().get("key") or ""))

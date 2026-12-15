@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 const { state, draft, songInfo, choice, openStep, connect, offerUpdate, refresh, take, api, act } = useMontage()
-// The shell also opens this page in a small window that asks, after CS2 closes, whether to record highlights.
-const prompt = (() => { try { return getCurrentWindow().label === 'prompt' } catch { return false } })()
+// The shell also opens this page in small windows of their own: one asks, after CS2 closes, whether to record
+// highlights (label "prompt"), one takes the license key while this PC is not signed in ("sign-in").
+const label = (() => { try { return getCurrentWindow().label } catch { return 'main' } })()
+const shell = '__TAURI_INTERNALS__' in window  // not in a plain browser: there the key is entered on this page
 const over = ref(false)  // files are being dragged over the page
 
 const look = computed(() => {
@@ -39,11 +43,16 @@ function dragOver(e: DragEvent) { if (hasFiles(e)) { e.preventDefault(); over.va
 function dragLeave(e: DragEvent) { if (!e.relatedTarget) over.value = false }
 function dropFiles(e: DragEvent) { if (hasFiles(e)) { e.preventDefault(); over.value = false; take([...e.dataTransfer!.files]) } }
 
+// Not signed in, or not any more (signed out, or the key stopped working): the shell's sign-in window takes this one's place.
+const signIn = () => { if (shell && state.value?.licensed === false && !document.hidden) invoke('sign_in').catch(() => {}) }
+watch(() => state.value?.licensed, signIn)
+
 let timer: ReturnType<typeof setInterval>
 // While the window is hidden (MontCS in the background) the engine is not asked every second; once shown, at once.
-const visible = () => { if (!document.hidden) refresh() }
+const visible = () => { if (!document.hidden) { refresh(); signIn() } }
 onMounted(async () => {
-  if (prompt) return
+  if (label !== 'main') return
+  if (shell) await listen('signed-in', () => refresh())
   for (const [name, fn] of [['dragover', dragOver], ['dragleave', dragLeave], ['drop', dropFiles]] as const) addEventListener(name, fn as any)
   await connect()
   refresh(); timer = setInterval(visible, 1000)
@@ -56,7 +65,8 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
 
 <template>
   <UApp :tooltip="{ delayDuration: 300 }">
-    <RecordPrompt v-if="prompt" />
+    <RecordPrompt v-if="label === 'prompt'" />
+    <SignIn v-else-if="label === 'sign-in'" alone @done="invoke('signed_in')" />
     <!-- The page scrolls above the timeline, which stays at the bottom of the window. The scrolling part is a size
          container, so the preview can fit itself into the height that is left (100cqh), and its column is as wide as
          the preview is then (StagePreview). -->
@@ -80,7 +90,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
               </div>
             </div>
             <NextStep />
-            <div v-if="state && !state.licensed" class="mt-8 border-t border-default pt-6"><LicenseKey /></div>
+            <div v-if="state && !state.licensed" class="mt-8 border-t border-default pt-6"><SignIn v-if="!shell" @done="refresh" /></div>
             <div v-else-if="state && !state.songs.length" class="mt-8 border-t border-default pt-6"><StepSong /></div>
             <p v-else-if="state" class="mt-8 max-w-[40ch] border-t border-default pt-6 text-xl leading-[1.6] tracking-tight text-pretty text-dimmed max-md:text-lg">
               <template v-if="draft?.shots.length">

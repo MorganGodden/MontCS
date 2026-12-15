@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { invoke } from '@tauri-apps/api/core'
 import { relaunch } from '@tauri-apps/plugin-process'
 
 const { state, draft, problem, stopped, copying, changed, clip, start, exportVideo, undo } = useMontage()
@@ -11,10 +12,12 @@ const next = computed(() => {
   if (stopped.value) [title, detail, go] = ['MontCS stopped working', stopped.value, ['Restart', relaunch, 'i-lucide-rotate-ccw']]
   else if (!s) [title, detail, busy] = ['Starting MontCS', '', true]
   else if (!s.licensed) {
-    title = 'Enter your license key'
+    // The shell shows its sign-in window instead of this one, so this is seen only for a moment, or in a plain browser.
+    title = 'Sign in to MontCS'
     // a reason from the server (cancelled, refunded, signed out elsewhere) is worth showing; the plain request is not
     const why = problem.value.includes('license') && !problem.value.startsWith('Enter your license key') ? ` ${problem.value}` : ''
-    detail = `It is on the page you bought MontCS on. Videos are planned on the MontCS server, so this needs an internet connection.${why}`
+    detail = `Enter your license key. It is on the page you bought MontCS on.${why}`
+    if ('__TAURI_INTERNALS__' in window) go = ['Sign in', () => invoke('sign_in'), 'i-lucide-key-round']
   }
   else if (job) {
     title = job.label
