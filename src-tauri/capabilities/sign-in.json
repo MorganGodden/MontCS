@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sign-in",
+  "description": "The small window for the license key: it can reach the engine, and say that the key worked.",
+  "windows": ["sign-in"],
+  "permissions": ["allow-engine", "allow-signed-in"]
+}

@@ -1,10 +1,10 @@
 # MontCS
 
-Turns your CS2 matches into vertical videos of at least a minute, cut to the beat of a song, for TikTok and similar.
+Turns your CS2 matches into vertical videos of at least a minute (or the length you choose), cut to the beat of a song, for TikTok and similar.
 
 ## Set up (Linux, native CS2)
 
-Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
+Needs Steam with CS2 installed, Node 20+, Python 3.14, Rust, WebKitGTK 4.1 (`webkit2gtk-4.1`), `libayatana-appindicator3` (the tray icon; to build, its `-dev` package) and an NVIDIA GPU with driver 610 or newer (videos are encoded with NVENC). `gamescope` is optional: with it, CS2 records off screen.
 
 ```sh
 git clone https://github.com/MorganGodden/MontCS && cd MontCS
@@ -14,11 +14,11 @@ npm --prefix ui exec -- tauri dev   # the MontCS window; the page reloads on eve
 
 Your Steam account is read from the local Steam install; nothing needs configuring. Everything the app makes (demos, clips, songs, videos) goes in `data/`; installed copies use `~/.local/share/app.montcs.desktop/library` instead.
 
-The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Closing the window closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops.
+The window is a Tauri shell (`src-tauri/`) around the page (`ui/`). It starts the engine, `app.py`, which answers only on 127.0.0.1, on a port the system picks, and only with the token it prints at start-up; the shell hands both to the page. Quitting MontCS closes the engine's stdin: it finishes a running recording, puts your CS2 settings back and stops. Closing the window only hides it while MontCS runs in the background (below).
 
 ### License and server
 
-Videos are planned on the MontCS server (a private repo): the app sends what the planner needs to know about your usable clips (no files) and the beats of your songs, and renders the plan it gets back. `remote.py` is the only part that talks to it. It needs a license key, entered once per PC, and an internet connection to plan. Recording, previews and exports of planned videos are done here.
+Videos are planned on the MontCS server (a private repo): the app sends what the planner needs to know about your usable clips (no files) and the beats of your songs, and renders the plan it gets back. `remote.py` is the only part that talks to it. It needs a license key, entered once per PC in a small sign-in window that MontCS shows instead of its main one until then (and again after signing out, or when the server stops taking the key), and an internet connection to plan. Recording, previews and exports of planned videos are done here.
 
 For development, run a server from its repo (see its README), make yourself a key there with `python -m montcs_server.admin free "me"`, and start the window with `MONTCS_SERVER=http://127.0.0.1:8000 npm --prefix ui exec -- tauri dev`.
 
@@ -43,19 +43,36 @@ To publish a release, put the AppImage and its `.sig` in the server's `releases/
 2. Press the red button. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
 3. Play the preview, change what you like, export.
 
+The preview shows every format you export (Look, More options), one above the other when that is both; the vertical one alone is as tall as the window allows, and both together take the same height and no more width. Each has a full screen button in its corner (or double-click it; Space plays, Escape leaves). The volume goes in 1% steps, starts at 10% and stays where you leave it.
+
+## In the background
+
+Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). When you close CS2 after playing for 5 minutes or more, a small window asks whether to record your highlights; yes brings the main window back and does what the red button does. Settings (the cog) turns the question and the background off, starts MontCS in the background when you log in, and quits it.
+
+- The engine watches for CS2 (`Cs2Watch` in `csdm.py`) and tells the shell on stdout. The CS2 its own recordings open does not count: it runs while a recording does, and inside a headless gamescope, which also never counts. A gamescope with a screen, to play in, does.
+- Without `libayatana-appindicator3` there is no tray icon; opening MontCS again brings the window back.
+
 ## What gets used
 
 - Only moments with 2 or more kills within 6 seconds of each other, plus single wallbang and smoke kills (`find_clips` in `csdm.py`).
 - A video needs at least 61 seconds of these and stops at the first point past that, so spare clips are kept for the next one. Nothing is stretched or repeated to get there (`MIN_SECONDS` in `edit.py`).
-- Clips are used up once you tick their video as published, or free again when you untick or delete it. Clips in unpublished videos can be reused, but only when fresh ones are not enough for a minute. Each video's clips are listed in the `.json` file next to it in `data/out`.
+- Settings changes that default (30 seconds to 3 minutes, `LENGTHS` in `edit.py`; the page keeps your choice). To change it for one video, click its length in the sentence that describes it; the next video goes back to your default. The planner takes 15 seconds to 10 minutes (`seconds` in what it is sent).
+- Clips are used up once you tick their video as published, or free again when you untick or delete it. Clips in unpublished videos can be reused, but only when fresh ones are not enough for the length. Each video's clips are listed in the `.json` file next to it in `data/out`.
 
 ## Transitions made from your clips
 
-After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start right on the kill. Switch any of them off under Look. To change one transition, click its marker between two clips in the timeline, or select the clip after it. "Reset transitions" or "Undo my changes" go back to the automatic choice.
+After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start from the kill: they hold it still for a beat (half a beat in slow songs) so it can be seen, then move on. Every other cut waits at least half a second after a clip's last kill. Switch any of them off under Look. To change one transition, click its marker between two clips in the timeline, or select the clip after it. "Reset transitions" or "Undo my changes" go back to the automatic choice.
 
 - A video uses each one at most twice (once in Cinematic), with ordinary transitions in between. Cutting on the kill makes clips shorter, so there are fewer of these when your clips only just fill a minute.
 - Looking takes about 15 seconds per clip, once. The first time, it downloads two models (560 MB) to `data/models`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
 - The gun cutout fits this machine's viewmodel settings (`GUN_AREA` in `moves.py`). Maps with two floors have no map flight.
+
+## Big kill messages
+
+A kill through smoke or a wall is hard to see. For those clips, the killfeed shows large below the crosshair after each
+kill, pops in and fades out after 1.5 seconds. It is on by itself for smoke kills and wallbangs; select any clip in the
+timeline to switch "Big kill messages" on or off. It is the player's own killfeed rows, found in the picture the same way
+as for the killfeed on vertical (`with_callout` in `edit.py`).
 
 ## Gun cam
 

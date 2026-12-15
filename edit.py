@@ -78,11 +78,25 @@ ORDINARY = {"cut": CUT, "dissolve": ("fade", 24), "white": ("fadewhite", 10), "s
             "rise": ("smoothup", 16), "zoom": ("zoomin", 16), "blur": ("hblur", 16)}
 FORMATS = ("landscape", "vertical")
 MIN_SECONDS, MAX_SECONDS = 61, 90  # a little over a minute, so rounding never drops an upload below it
+# How long a video should be at least: what the page offers, and what the server accepts. MIN_SECONDS is the default.
+LENGTHS, SHORTEST_VIDEO, LONGEST_VIDEO = (30, 45, MIN_SECONDS, 90, 120, 180), 15, 600
+
+
+def longest(seconds):
+    """How long a video planned for at least this long may get when its clips are picked by hand."""
+    return round(seconds * MAX_SECONDS / MIN_SECONDS)
+
+
 # Where CS2 draws the killfeed at 1080p: right edge, highest and lowest line, row distance, most rows to show.
 # shortcut: measured with this machine's HUD settings, other HUD scales need other numbers
 FEED_RIGHT, FEED_TOP, FEED_BOTTOM, FEED_STEP, FEED_ROWS = 1642, 172, 400, 34, 5
 FEED_H = FEED_STEP * FEED_ROWS
 FEED_WIDTH, FEED_Y = 720, 250  # part of the row shown on vertical, and how far down (below TikTok's tabs)
+# A clip's kill messages made big ("emphasis", for kills that are hard to see, through smoke or a wall): after each
+# kill the player's killfeed rows pop up below the crosshair for CALLOUT seconds. Output pixels per killfeed pixel and
+# the top of the rows, per format. On vertical they stay clear of what TikTok covers. preview.js draws the same.
+CALLOUT, CALLOUT_SIZE, CALLOUT_TOP = 1.5, {"landscape": 2.0, "vertical": 1.8}, {"landscape": 640, "vertical": 1150}
+EMPHASIS_TAGS = ("wallbang", "smoke")  # clips with these kills are emphasised unless the person says otherwise
 
 
 def preset_without(name, off=(), timing=None):
@@ -262,6 +276,48 @@ def motion(raw, shot, preset, t0, k):
     return raw
 
 
+def callout(shot, t):
+    """How much the big kill messages show at music time t, from 0 to 1, and how much larger than at rest they are.
+    They pop in at each kill, settle, and fade out at the end."""
+    since = [t - k for k in shot["times"][1:-1] if k <= t] if shot.get("emphasis") else []
+    if not since:
+        return 0.0, 1.0
+    gone, smooth = min(since), lambda x: float(np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1)))
+    return smooth(gone / 0.06) * (1 - smooth((gone - CALLOUT + 0.3) / 0.3)), 1 + 0.35 * (1 - smooth(gone / 0.2))
+
+
+def with_callout(raw, shown, pop, vertical):
+    """A raw frame with killfeed strips (with_killfeed()), with its killfeed rows drawn large into the game picture.
+    The vertical video is the middle 608 columns, 1080 / 608 times as large: the rows go where they land right there."""
+    if shown <= 0:
+        return raw
+    kind = "vertical" if vertical else "landscape"
+    zoom = 1080 / 608 if vertical else 1  # output pixels per game pixel
+    size = CALLOUT_SIZE[kind] * pop / zoom  # game pixels per killfeed pixel
+    width, height = 2 * round(FEED_WIDTH * size / 2), 2 * round(FEED_H * size / 2)
+    left, top = 2 * round((W - width) / 4), 2 * round(CALLOUT_TOP[kind] / zoom / 2)
+    h = len(raw) * 2 // 3 // W
+    raw = raw.copy()
+    luma, chroma = raw[:h * W].reshape(h, W), raw[h * W:].reshape(2, h // 2, W // 2)
+    side = (W - FEED_WIDTH) // 2
+    mask = cv2.resize(luma[H + FEED_H:H + 2 * FEED_H, side:side + FEED_WIDTH], (width, height), interpolation=cv2.INTER_LINEAR)
+    alpha = np.clip((mask.astype(np.float32) / 255 - 0.4) / 0.2, 0, 1)
+    alpha = alpha * alpha * (3 - 2 * alpha) * shown
+    # only the part inside the picture
+    x0, x1, y1 = max(left, 0), min(left + width, W), min(top + height, H)
+    if x1 <= x0 or y1 <= top:
+        return raw
+    parts = [(luma, 1, luma[H:H + FEED_H, side:side + FEED_WIDTH], alpha)]
+    half = cv2.resize(alpha, (width // 2, height // 2), interpolation=cv2.INTER_AREA)
+    parts += [(plane, 2, plane[H // 2:(H + FEED_H) // 2, side // 2:(side + FEED_WIDTH) // 2], half) for plane in chroma]
+    for plane, sub, rows, a in parts:
+        big = cv2.resize(rows, (width // sub, height // sub), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+        a, big = a[:(y1 - top) // sub, (x0 - left) // sub:(x1 - left) // sub], big[:(y1 - top) // sub, (x0 - left) // sub:(x1 - left) // sub]
+        under = plane[top // sub:y1 // sub, x0 // sub:x1 // sub]
+        under[:] = np.round(under + (big - under) * a).astype(np.uint8)
+    return raw
+
+
 def look(preset):
     return ",".join(preset[k] for k in ("color", "sharpen", "vignette") if preset[k]) or "null"
 
@@ -327,13 +383,15 @@ def with_killfeed(frame, rows):
                            grey.ravel(), planes[2].ravel(), strips[2].ravel(), grey.ravel()])
 
 
-def picture(preset, vertical):
-    """The filter graph from raw frames, already moved by motion(), to the finished look."""
+def picture(preset, vertical, strips=False):
+    """The filter graph from raw frames, already moved by motion(), to the finished look. strips: the frames have
+    the killfeed strips below the game picture (with_killfeed())."""
+    game = f"crop={W}:{H}:0:0," if strips else ""
     if not vertical:
-        return look(preset)
+        return game + look(preset)
     to_vertical = f"crop=608:1080,scale=1080:1920:flags=lanczos,setsar=1,{look(preset)}"
     if not preset["killfeed"]:
-        return to_vertical
+        return game + to_vertical
     return (f"split=3[game][feed][mask];[game]crop={W}:{H}:0:0,{to_vertical}[base];"
             f"[feed]crop={FEED_WIDTH}:{FEED_H}:{(W - FEED_WIDTH) // 2}:{H}[rows];"
             f"[mask]crop={FEED_WIDTH}:{FEED_H}:{(W - FEED_WIDTH) // 2}:{H + FEED_H},format=gray[alpha];"
@@ -395,8 +453,10 @@ def put_back(raw, image):
 def render_shot(shot, preset, first, last, out, vertical, before=None):
     """Write output frames first..last-1. They begin with the transition out of the shot `before`, if one is given."""
     color = ["-colorspace", "bt709", "-color_range", "tv"]
-    feed = vertical and preset["killfeed"]
+    # the killfeed strips: for the killfeed on vertical, and for the big kill messages
+    feed = bool(vertical and preset["killfeed"] or shot.get("emphasis") or before and before.get("emphasis"))
     kind, length = shot["transition"] if before else (None, 0)
+    hold = shot.get("hold", 0) if before else 0  # frames of the old kill before the move starts
     if before:
         shot = {**shot, "echo": before["times"][1:-1]}  # its last kill still shakes the picture
         # These start from the picture at the kill and keep it, so the outline and the flash stay in place.
@@ -406,19 +466,23 @@ def render_shot(shot, preset, first, last, out, vertical, before=None):
             art = cv2.imread(art, cv2.IMREAD_GRAYSCALE)
     writer = subprocess.Popen([csdm.FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", *color,
                                "-s", f"{W}x{H + 2 * FEED_H if feed else H}", "-r", str(OUT_FPS), "-i", "-", "-vf",
-                               picture(preset, vertical), *ENCODE, "-preset", "p1", "-cq", "14", str(out)],
+                               picture(preset, vertical, feed), *ENCODE, "-preset", "p1", "-cq", "14", str(out)],
                               stdin=subprocess.PIPE)
     rows, old_rows, previous = [], [], None
     try:
         for k, image in enumerate(source_frames(shot, preset, first, last)):
             image = with_killfeed(image, rows) if feed else image
+            showing = shot  # whose killfeed rows the frame has
             if k < length:
                 if (fresh := next(old, None)) is not None:
                     previous = with_killfeed(fresh, old_rows) if feed else fresh
                 mixed = moves.blend(kind, shot["steps"], k, full_colour(previous), full_colour(image), art,
-                                    (600, 1320) if vertical else (0, W))  # the vertical crop, and some for zoom and shake
-                image = put_back(previous if k < length / 2 else image, mixed)
-            writer.stdin.write(motion(image, shot, preset, first / OUT_FPS, k))
+                                    (600, 1320) if vertical else (0, W), hold)  # the vertical crop, and some for zoom and shake
+                if k - hold < (length - hold) / 2:
+                    image, showing = previous, before
+                image = put_back(image, mixed)
+            frame = motion(image, shot, preset, first / OUT_FPS, k)
+            writer.stdin.write(with_callout(frame, *callout(showing, (first + k) / OUT_FPS), vertical) if feed else frame)
     finally:
         writer.stdin.close()
         failed = writer.wait()

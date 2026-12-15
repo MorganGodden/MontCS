@@ -17,7 +17,7 @@ const style = computed({ get: () => draft.value?.style, set: (v: string) => { ch
 const timing = computed({ get: () => draft.value?.preset.timing, set: (v: string) => { choice.timing = v; changeLook() } })
 const formats = computed({
   get: () => choice.formats,
-  // the first one is what the preview shows; a video needs at least one
+  // the preview shows each of them, one above the other; a video needs at least one
   set: (v: string[]) => { if (v.length) { choice.formats = FORMATS.map(f => f.value).filter(f => v.includes(f)); changeLook() } },
 })
 

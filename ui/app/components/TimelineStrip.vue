@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { state, draft, choice, selected, songInfo, preview, time, span, clip, cut, named, act, move, leaveOut, addSpare, setCut, setCam, moveDrop, plan } = useMontage()
+const { state, draft, choice, selected, songInfo, preview, time, span, clip, cut, named, act, move, leaveOut, addSpare, setCut, setCam, setEmphasis, moveDrop, plan } = useMontage()
 const wave = useTemplateRef('wave')
 const spare = ref<string>()
 
@@ -122,6 +122,13 @@ const camera = computed(() => {
     waiting: shape !== 'pov' && !(filmed?.video ?? '').includes(angle),
     auto: !want && shape !== 'pov',
   }
+})
+/** Whether the selected clip shows its kill messages big. A replay goes with its clip. */
+const emphasis = computed(() => {
+  const s = draft.value.shots[at.value]
+  if (!s) return null
+  const id = s.parent ?? s.id
+  return { id, on: Boolean(s.emphasis), auto: choice.emphasis[id] == null }
 })
 const into = computed(() => {
   if (at.value < 1) return null
@@ -285,6 +292,11 @@ function keyWave(e: KeyboardEvent) {
           </div>
           <p v-if="camera?.auto" class="text-xs text-muted">The drop clip gets the gun cam automatically. Switch it off under Look.</p>
           <p v-if="camera?.waiting" class="text-xs text-muted">The gun cam is recorded with your next recording. Until then this plays in first person.</p>
+          <USwitch
+            v-if="emphasis" :model-value="emphasis.on" size="sm" label="Big kill messages"
+            :description="`Your killfeed shows large below the crosshair after each kill${emphasis.auto ? ', on by itself for smoke kills and wallbangs' : ''}. For kills that are hard to see.`"
+            @update:model-value="setEmphasis(emphasis.id, $event)"
+          />
         </div>
       </template>
     </UPopover>

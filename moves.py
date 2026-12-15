@@ -266,9 +266,12 @@ def art(kind, clip_files, name):
     return {"portal": f"{clip_files}-outline.png", "burn": f"{clip_files}-flash.png", "gun": f"{clip_files}-gun.png"}.get(kind)
 
 
-def blend(kind, steps, k, a, b, picture=None, columns=(0, W)):
-    """Frame k of a transition. a, b: both clips' pictures as 1080p YUV with full colour. columns: the part that is needed."""
-    now, then, p = steps[k], steps[k + 1], k / (len(steps) - 1)
+def blend(kind, steps, k, a, b, picture=None, columns=(0, W), hold=0):
+    """Frame k of a transition. a, b: both clips' pictures as 1080p YUV with full colour. columns: the part that is needed.
+    hold: frames at the start that show the old picture as it is, so its kill can be seen. The move runs after them."""
+    if k < hold:
+        return a
+    now, then, p = steps[k], steps[k + 1], (k - hold) / (len(steps) - 1 - hold)
     v = now["v"]
     if kind in ("dive", "flick"):
         result = warp(a, now["a"], then["a"]) if p < 0.5 else warp(b, now["b"], then["b"])
