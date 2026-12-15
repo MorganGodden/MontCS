@@ -35,7 +35,7 @@ uniform mat3 a0, a1, b0, b1, m0, m1;  // output to source pixels now and one fra
 uniform vec4 v, v1, v2, v3;
 uniform vec3 next;  // v.xyz one frame later
 uniform vec4 moveA, moveB;   // zoom margin, shift x, shift y, flash
-uniform vec2 calloutA, calloutB;  // the big kill messages: how much they show, and how much larger than at rest
+uniform vec3 calloutA, calloutB;  // the big kill messages: how much they show, how much larger than at rest, and if the clip has them
 uniform float hasA, hasB, progress, vertical, killfeed, vignette;
 uniform int mix_;
 uniform vec4 grade;          // contrast, saturation, gamma, cool tint
@@ -47,7 +47,7 @@ vec2 spot(vec2 at, vec4 move) {
   vec2 s = vertical > .5 ? vec2(.5 + (at.x - .5) * 608. / 1920., at.y) : at;
   return move.x + s * (1. - 2. * move.x) + move.yz;
 }
-vec3 finish(sampler2D tex, vec3 c, vec2 at, vec2 call) {
+vec3 finish(sampler2D tex, vec3 c, vec2 at, vec3 call) {
   if (call.x > 0.) {  // the killfeed rows large below the crosshair: with_callout() in edit.py
     vec2 screen = vertical > .5 ? vec2(1080., 1920.) : vec2(1920., 1080.);
     float s = (vertical > .5 ? 1.8 : 2.) * call.y;
@@ -62,7 +62,7 @@ vec3 finish(sampler2D tex, vec3 c, vec2 at, vec2 call) {
   c = mix(vec3(grey), c, grade.y);
   c = pow(clamp(c, 0., 1.), vec3(1. / grade.z));
   c += grade.w * vec3(.03 * grey, 0., .04 * (1. - grey) - .03 * grey);
-  if (vertical > .5 && killfeed > .5) {
+  if (vertical > .5 && killfeed > .5 && call.z < .5) {  // the big messages replace it
     vec2 f = vec2(at.x, (at.y * 1920. - 250.) / 255.);
     if (f.y > 0. && f.y < 1.) {
       vec2 t = vec2((600. + f.x * 720.) / 1920., GAME + f.y * FEED);
@@ -71,7 +71,7 @@ vec3 finish(sampler2D tex, vec3 c, vec2 at, vec2 call) {
   }
   return c;
 }
-vec3 clip(sampler2D tex, float has, vec4 move, vec2 call, vec2 at) {
+vec3 clip(sampler2D tex, float has, vec4 move, vec3 call, vec2 at) {
   if (has < .5) return vec3(.09, .13, .17);
   vec2 s = spot(at, move);
   return finish(tex, texture2D(tex, vec2(s.x, clamp(s.y, 0.001, .999) * GAME)).rgb + move.w, at, call);
@@ -478,7 +478,7 @@ export class Preview {
       }
       uniform(unit ? 'hasB' : 'hasA', shot && held[unit] === shot.id ? 1 : 0)
       uniform(unit ? 'moveB' : 'moveA', ...(shot ? this.move(shot, t, shot === to ? echo : []) : [0, 0, 0, 0]))
-      uniform(unit ? 'calloutB' : 'calloutA', ...callout(shot, t))
+      uniform(unit ? 'calloutB' : 'calloutA', ...callout(shot, t), shot?.emphasis ? 1 : 0)
     })
     if (own) {
       const at = Math.min(frame, to.steps.length - 1), k = Math.min(Math.floor(at), to.steps.length - 2), between = at - k

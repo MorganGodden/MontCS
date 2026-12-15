@@ -72,7 +72,7 @@ After recording, the app looks for what each clip offers: the victim's outline, 
 A kill through smoke or a wall is hard to see. For those clips, the killfeed shows large below the crosshair after each
 kill, pops in and fades out after 1.5 seconds. It is on by itself for smoke kills and wallbangs; select any clip in the
 timeline to switch "Big kill messages" on or off. It is the player's own killfeed rows, found in the picture the same way
-as for the killfeed on vertical (`with_callout` in `edit.py`).
+as for the killfeed on vertical (`with_callout` in `edit.py`), and replaces that one for the whole clip.
 
 ## Gun cam
 
