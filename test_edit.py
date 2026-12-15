@@ -83,6 +83,11 @@ def test_blend():
             other, middle = b if want is a else a, np.s_[300:780, 720:1200]  # the scope is black around the middle
             away = lambda image: np.abs(got[middle].astype(int) - image[middle]).mean()
             assert got.shape == a.shape and away(want) < 0.6 * away(other), (kind, k)
+        # held on the kill first: the old picture as it is, then the same move
+        held = steps[:1] * 12 + steps
+        assert all(moves.blend(kind, held, k, a, b, picture, hold=12) is a for k in range(12))
+        for k in (0, n // 2, n - 1):
+            assert np.array_equal(moves.blend(kind, held, 12 + k, a, b, picture, hold=12), moves.blend(kind, steps, k, a, b, picture)), (kind, k)
 
 
 def test_on_screen():

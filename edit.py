@@ -397,6 +397,7 @@ def render_shot(shot, preset, first, last, out, vertical, before=None):
     color = ["-colorspace", "bt709", "-color_range", "tv"]
     feed = vertical and preset["killfeed"]
     kind, length = shot["transition"] if before else (None, 0)
+    hold = shot.get("hold", 0) if before else 0  # frames of the old kill before the move starts
     if before:
         shot = {**shot, "echo": before["times"][1:-1]}  # its last kill still shakes the picture
         # These start from the picture at the kill and keep it, so the outline and the flash stay in place.
@@ -416,8 +417,8 @@ def render_shot(shot, preset, first, last, out, vertical, before=None):
                 if (fresh := next(old, None)) is not None:
                     previous = with_killfeed(fresh, old_rows) if feed else fresh
                 mixed = moves.blend(kind, shot["steps"], k, full_colour(previous), full_colour(image), art,
-                                    (600, 1320) if vertical else (0, W))  # the vertical crop, and some for zoom and shake
-                image = put_back(previous if k < length / 2 else image, mixed)
+                                    (600, 1320) if vertical else (0, W), hold)  # the vertical crop, and some for zoom and shake
+                image = put_back(previous if k - hold < (length - hold) / 2 else image, mixed)
             writer.stdin.write(motion(image, shot, preset, first / OUT_FPS, k))
     finally:
         writer.stdin.close()

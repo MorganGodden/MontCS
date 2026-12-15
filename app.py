@@ -379,7 +379,7 @@ def show_draft():
     seconds = sum(c["end"] - c["start"] for c in missing) / csdm.TICK
     # video: the small copies to play, first person until the free camera's are made
     shots = [{k: s[k] for k in ("id", "times", "source", "length", "drop", "transition", "camera", "parent")}
-             | {"curve": edit.curve(s, best["preset"]), "steps": s.get("steps"), "radar": s.get("radar"),
+             | {"curve": edit.curve(s, best["preset"]), "steps": s.get("steps"), "radar": s.get("radar"), "hold": s.get("hold", 0),
                 "video": stem if (PREVIEW / f"{(stem := footage(c)[1])}.mp4").exists() else c["id"]}
              for s, c in zip(best["line"]["shots"], best["clips"])] if best["line"] else []
     for i, shot in enumerate(shots[1:], 1):

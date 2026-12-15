@@ -433,14 +433,19 @@ export class Preview {
     let i = shots.length - 1
     while (i > 0 && t < shots[i].times[0]) i--
     // A transition is centred on its cut: find the one that is running, if any
-    let from = null, to = shots[i], name = 'none', progress = 0, echo = []
+    let from = null, to = shots[i], name = 'none', progress = 0, frame = 0, echo = []
     for (const k of [i, i + 1]) {
       const s = shots[k], [kind, frames] = s?.transition ?? ['none', 0], half = frames / 2 / FPS
       const start = s?.steps ? (Math.round(s.times[0] * FPS) - frames / 2) / FPS : s?.times[0] - half  // as transition_start() in edit.py
-      if (s && k > 0 && t >= start && t < start + 2 * half) { from = shots[k - 1]; to = s; name = kind; progress = (t - start) / half / 2 }
+      if (s && k > 0 && t >= start && t < start + 2 * half) {
+        // a move can first hold the old kill for a while (blend() in moves.py): until then, only the old picture
+        const hold = (s.hold ?? 0) / FPS, held = t - start < hold
+        from = shots[k - 1]; to = s; frame = (t - start) * FPS
+        name = held ? 'fade' : kind; progress = held ? 0 : (t - start - hold) / (2 * half - hold)
+      }
       if (s?.steps && k === i) echo = shots[k - 1].times.slice(1, -1)  // the kill before it still shakes the picture
     }
-    const own = from && to.steps, kept = own && line.hold.includes(name)
+    const own = from && to.steps, kept = own && line.hold.includes(to.transition[0])
     if (own) echo = from.times.slice(1, -1)
     const active = [from, to], next = shots[shots.indexOf(to) + 1]
     const uniform = (key, ...values) => gl[`uniform${values.length}f`](view.uniform(key), ...values)
@@ -455,7 +460,7 @@ export class Preview {
       uniform(unit ? 'moveB' : 'moveA', ...(shot ? this.move(shot, t, shot === to ? echo : []) : [0, 0, 0, 0]))
     })
     if (own) {
-      const at = progress * (to.steps.length - 1), k = Math.min(Math.floor(at), to.steps.length - 2), between = at - k
+      const at = Math.min(frame, to.steps.length - 1), k = Math.min(Math.floor(at), to.steps.length - 2), between = at - k
       const step = (key, n) => to.steps[n][key].map((x, j) => x + (to.steps[Math.min(n + 1, to.steps.length - 1)][key][j] - x) * between)
       const matrix = (name, m) => gl.uniformMatrix3fv(view.uniform(name), false, [0, 3, 6, 1, 4, 7, 2, 5, 8].map(j => m[j]))
       for (const key of ['a', 'b']) { matrix(key + '0', step(key, k)); matrix(key + '1', step(key, k + 1)) }
