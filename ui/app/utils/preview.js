@@ -1,4 +1,6 @@
-// Plays the planned video live: the song drives the clock, small copies of the clips follow it.
+// Plays the planned video live: the song drives the clock, and each clip shows the frame the plan wants at that moment.
+// The frames are decoded here (WebCodecs), not played by <video> elements: in WebKitGTK, the app's webview, those
+// suspend themselves, seek slowly and hand WebGL stale or black frames, which showed as freezes and glitches.
 
 /** Source seconds for song time t, read off the curve that curve() in edit.py made: one value per frame. */
 export function remap(shot, t) {
@@ -8,6 +10,7 @@ export function remap(shot, t) {
 }
 
 const FPS = 60, OVERRUN = 0.25  // as in edit.py
+const AHEAD = 24  // frames decoded past the one showing, so the next ones are ready in time even at burst speed
 const MIXES = ['none', 'fade', 'fadewhite', 'smoothleft', 'smoothup', 'zoomin', 'hblur']
 // The transitions of moves.py. The numbers they run on come from frames() there, compose() draws the same as blend().
 const MOVES = {gun: 9, dive: 10, flick: 11, portal: 12, scope: 13, burn: 14, radar: 15}
@@ -179,15 +182,64 @@ void main() {
   gl_FragColor = vec4(c * fall * fall * fall * fall, 1.);
 }`
 
+/** One clip's frames, decoded on demand from its preview file, as the index from the engine describes them. */
+class Clip {
+  constructor(bytes, index) {
+    Object.assign(this, {bytes, frames: index.frames, fps: index.fps, done: new Map(), start: 0, queued: -1})
+    // software: resetting NVIDIA's decoder for a jump takes about 270 ms, software decoding about 10
+    this.config = {codec: index.codec, description: new Uint8Array(index.description), hardwareAcceleration: 'prefer-software', optimizeForLatency: true}
+  }
+
+  /** Frame n if it is decoded, else the nearest decoded one before it, as [n, VideoFrame]; asks for the ones after it. */
+  at(n) {
+    n = Math.min(Math.max(n, 0), this.frames.length - 1)
+    if (this.decoder?.state !== 'configured' || n < this.start || n > this.queued + AHEAD) this.restart(n)
+    for (let i = this.queued + 1; i <= Math.min(n + AHEAD, this.frames.length - 1); i++) {
+      const [pos, size, key] = this.frames[i]
+      this.decoder.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: i, data: this.bytes.subarray(pos, pos + size)}))
+      this.queued = i
+    }
+    let best = null
+    for (const [k, frame] of this.done) {
+      if (k < n - 2 || k > n + AHEAD + 2) { frame.close(); this.done.delete(k) }  // no longer needed
+      else if (k <= n && (!best || k > best[0])) best = [k, frame]
+    }
+    return best
+  }
+
+  /** Decode from the keyframe at or before n: for a jump, and to start. */
+  restart(n) {
+    if (this.decoder?.state !== 'configured') {
+      this.decoder?.state !== 'closed' && this.decoder?.close()
+      this.decoder = new VideoDecoder({output: frame => { this.done.get(frame.timestamp)?.close(); this.done.set(frame.timestamp, frame) }, error: () => {}})
+    } else this.decoder.reset()
+    this.decoder.configure(this.config)
+    let key = n
+    while (key > 0 && !this.frames[key][2]) key--
+    this.start = key; this.queued = key - 1
+  }
+
+  close() {
+    if (this.decoder && this.decoder.state !== 'closed') this.decoder.close()
+    for (const frame of this.done.values()) frame.close()
+    this.done.clear()
+  }
+}
+
 export class Preview {
   /** url turns a path on the engine (/files/...) into an address the page can fetch. */
   constructor(canvas, {onTime, onState, url = path => path}) {
     Object.assign(this, {canvas, onTime, onState, url, line: null, vertical: true, volume: 0.8, time: 0, playing: false,
-      videos: new Map(), files: new Map(), songUrl: '', playId: 0})
+      clips: new Map(), files: new Map(), songUrl: '', playId: 0, uploaded: [], held: []})
     const gl = this.gl = canvas.getContext('webgl', {preserveDrawingBuffer: true})
-    this.works = Boolean(gl)
+    this.works = Boolean(gl) && typeof VideoDecoder !== 'undefined'
     if (gl) this.setup(gl)
-    const loop = () => { this.frame(); requestAnimationFrame(loop) }
+    // one bad frame must not stop the preview for good: carry on, and say what went wrong once
+    let failed = ''
+    const loop = () => {
+      try { this.frame() } catch (error) { if (String(error) !== failed) console.error((failed = String(error)), error) }
+      requestAnimationFrame(loop)
+    }
     requestAnimationFrame(loop)
   }
 
@@ -229,16 +281,16 @@ export class Preview {
   }
 
   // --- Files
-  // Everything is downloaded completely and kept. A <video> pointed at the server keeps its connection open, and
-  // browsers allow only six of those, so a few of them would block every other request of the page.
-  /** The file as decoded sound, or as a local address for a video. Each is fetched once. */
+  // Everything is downloaded completely and kept.
+  /** The file as decoded sound or picture, a clip's bytes, or its frame index. Each is fetched once. */
   file(url) {
     if (!this.files.has(url)) {
       const entry = {value: null}
       entry.promise = (async () => {
         const answer = await fetch(this.url(url))
         if (!answer.ok) throw new Error('A preview file is missing. Reload the page.')
-        entry.value = url.endsWith('.mp4') ? URL.createObjectURL(await answer.blob())
+        entry.value = url.endsWith('.mp4') ? new Uint8Array(await answer.arrayBuffer())
+          : url.endsWith('.json') ? await answer.json()
           : url.endsWith('.png') ? await createImageBitmap(await answer.blob(), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})
           : await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await answer.arrayBuffer())
         return entry.value
@@ -248,7 +300,7 @@ export class Preview {
     }
     return this.files.get(url)
   }
-  clipFiles(id) { return [`/files/preview/${id}.mp4`, `/files/preview/${id}.m4a`] }
+  clipFiles(id) { return [`/files/preview/${id}.mp4`, `/files/preview/${id}.m4a`, `/files/preview/${id}.index.json`] }
 
   /** The address of the picture the transition into shots[k] needs, if any. */
   art(k) {
@@ -276,7 +328,8 @@ export class Preview {
       await this.audio.resume()
       const now = this.line.shots.findLast(s => s.times[0] <= this.start + this.time) ?? this.line.shots[0]
       // only what is needed to start; gunshots join in when their files arrive
-      await Promise.all([this.file(this.songUrl).promise, this.ready.has(now.id) && this.file(this.clipFiles(now.id)[0]).promise])
+      const [video, , index] = this.clipFiles(now.id)
+      await Promise.all([this.file(this.songUrl).promise, ...this.ready.has(now.id) ? [this.file(video).promise, this.file(index).promise] : []])
     } catch (error) {
       if (id === this.playId) { this.playing = false; this.onState('paused') }
       throw error
@@ -317,7 +370,6 @@ export class Preview {
   silence() { this.nodes?.forEach(n => { try { n.stop() } catch { /* not started yet */ } }); this.nodes = [] }
   pause() {
     this.playId++; this.silence(); this.playing = false
-    for (const v of this.videos.values()) v.pause()
     this.onState('paused')
   }
   seek(time) {
@@ -327,34 +379,24 @@ export class Preview {
   setVolume(volume) { this.volume = volume; if (this.gain) this.gain.gain.value = volume }
 
   // --- Picture
-  video(id) {
+  /** A clip's frame source, once its file and index are here. */
+  clip(id) {
     if (!this.ready.has(id)) return null
-    const src = this.file(this.clipFiles(id)[0]).value
-    if (!src) return null
-    let v = this.videos.get(id)
-    if (!v) {
-      v = Object.assign(document.createElement('video'), {muted: true, playsInline: true, preload: 'auto', src})
-      this.videos.set(id, v)
+    let clip = this.clips.get(id)
+    if (!clip) {
+      const [bytes, , index] = this.clipFiles(id).map(url => this.file(url).value)
+      if (!bytes || !index) return null
+      this.clips.set(id, clip = new Clip(bytes, index))
     }
-    return v
+    return clip
   }
 
-  /** Keep a clip's video where the plan wants it: adjust its speed while playing, jump when it is far off. */
-  follow(shot, t, still) {
-    const v = this.video(shot.id)
-    if (!v || v.readyState < 1) return null
-    const at = s => Math.min(Math.max(remap(shot, s), 0), Math.min(shot.length, v.duration) - 0.02)
-    const want = at(t), off = want - v.currentTime
-    if (this.playing && !still) {
-      if (Math.abs(off) > 0.25 && !v.seeking) v.currentTime = want
-      const rate = Math.min(Math.max((at(t + 0.05) - want) / 0.05 + off * 5, 0.07), 8)
-      if (Math.abs(rate - v.playbackRate) > 0.04) v.playbackRate = rate
-      if (v.paused) v.play().catch(() => {})
-    } else {
-      if (!v.paused) v.pause()
-      if (Math.abs(off) > (this.playing ? 0.05 : 0.01) && !v.seeking) v.currentTime = want
-    }
-    return v
+  /** The frame of a clip the plan wants at song time t, as [n, VideoFrame], or null while none is decoded yet. */
+  follow(shot, t) {
+    const clip = this.clip(shot.id)
+    if (!clip) return null
+    const want = Math.min(Math.max(remap(shot, t), 0), shot.length)
+    return clip.at(Math.round(want * clip.fps))
   }
 
   move(shot, t, earlier = []) {
@@ -389,12 +431,13 @@ export class Preview {
     const active = [from, to], next = shots[shots.indexOf(to) + 1]
     const uniform = (key, ...values) => gl[`uniform${values.length}f`](this.uniform(key), ...values)
     active.forEach((shot, unit) => {
-      const still = kept && shot === from, v = shot && this.follow(shot, still ? (Math.round(to.times[0] * FPS) - to.transition[1] / 2) / FPS : t, still)
-      if (shot && v && v.readyState >= 2) {
+      const still = kept && shot === from, frame = shot && this.follow(shot, still ? (Math.round(to.times[0] * FPS) - to.transition[1] / 2) / FPS : t)
+      if (frame && this.uploaded[unit] !== frame[1]) {  // a new frame: upload it, once
         gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, this.textures[unit])
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, frame[1])
+        this.uploaded[unit] = frame[1]; this.held[unit] = shot.id
       }
-      uniform(unit ? 'hasB' : 'hasA', v && v.readyState >= 2 ? 1 : 0)
+      uniform(unit ? 'hasB' : 'hasA', shot && this.held[unit] === shot.id ? 1 : 0)
       uniform(unit ? 'moveB' : 'moveA', ...(shot ? this.move(shot, t, shot === to ? echo : []) : [0, 0, 0, 0]))
     })
     if (own) {
@@ -413,16 +456,8 @@ export class Preview {
       }
       if (url && this.shown !== url) name = 'fade'  // still loading
     }
-    if (next) {  // have the next clip waiting at its first frame
-      const v = this.video(next.id), first = next.times[0] - next.transition[1] / 2 / FPS
-      if (v && v.readyState >= 1 && v.paused && !v.seeking) {
-        const want = Math.max(remap(next, first), 0)
-        if (Math.abs(v.currentTime - want) > 0.05) v.currentTime = want
-      }
-    }
-    for (const [id, v] of this.videos) if (!active.some(s => s?.id === id) && next?.id !== id) {
-      v.pause(); v.removeAttribute('src'); v.load(); this.videos.delete(id)
-    }
+    if (next) this.follow(next, next.times[0] - next.transition[1] / 2 / FPS)  // its first frames, decoded before they are needed
+    for (const [id, clip] of this.clips) if (!active.some(s => s?.id === id) && next?.id !== id) { clip.close(); this.clips.delete(id) }
     const number = (key, otherwise) => Number((preset.color || '').match(new RegExp(`${key}=([\\d.]+)`))?.[1] ?? otherwise)
     uniform('grade', number('contrast', 1), number('saturation', 1), number('gamma', 1), /colorbalance/.test(preset.color) ? 1 : 0)
     uniform('vignette', preset.vignette ? Math.PI / Number(preset.vignette.split('/')[1]) : 0)

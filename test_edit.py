@@ -211,6 +211,19 @@ def test_model_download():
             csdm.DATA, csdm.MODELS = data, models
 
 
+
+def test_preview_index():
+    """The page decodes preview files itself (WebCodecs): every frame must be found, in order, with its keyframes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        clip = Path(tmp) / "p.mp4"
+        subprocess.run([csdm.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=960x710:60:d=1", *edit.ENCODE, "-preset", "p4",
+                        "-cq", "28", "-g", "10", "-bf", "0", "-movflags", "+faststart", str(clip)], check=True)  # as make_preview
+        index = edit.preview_index(clip)
+        frames, data = index["frames"], clip.read_bytes()
+        assert index["codec"].startswith("avc1.") and index["fps"] == 60 and len(index["description"]) > 8
+        assert len(frames) == 60 and [i for i, f in enumerate(frames) if f[2]] == list(range(0, 60, 10))
+        assert all(b[0] >= a[0] + a[1] for a, b in zip(frames, frames[1:])) and frames[-1][0] + frames[-1][1] <= len(data)
+
 def test_render():
     """Every filter the render uses exists in the shipped ffmpeg, in both formats."""
     with tempfile.TemporaryDirectory() as tmp:

@@ -502,6 +502,20 @@ def render(timeline, music_path, preset, formats, work, out, progress=lambda tex
 
 # --- Preview -------------------------------------------------------------
 
+def preview_index(path):
+    """What the page needs to decode a preview file frame by frame (WebCodecs): the codec, its setup bytes (the file's
+    avcC box) and every frame's byte offset, size and whether it is a keyframe, in decoding order."""
+    found = subprocess.run([csdm.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pos,size,flags:stream=avg_frame_rate",
+                            "-of", "json", str(path)], capture_output=True, text=True, check=True)
+    probe = json.loads(found.stdout)
+    data = Path(path).read_bytes()
+    at = data.index(b"avcC")
+    setup = data[at + 4:at - 4 + int.from_bytes(data[at - 4:at], "big")]
+    rate = probe["streams"][0]["avg_frame_rate"].split("/")
+    return {"codec": f"avc1.{setup[1:4].hex()}", "description": list(setup), "fps": int(rate[0]) / int(rate[1]),
+            "frames": [[int(f["pos"]), int(f["size"]), "K" in f["flags"]] for f in probe["packets"]]}
+
+
 def make_preview(clip, out):
     """Small copies of a recorded clip for the browser: video with the killfeed strips below, sound and a thumbnail."""
     size = W * H * 3 // 2
