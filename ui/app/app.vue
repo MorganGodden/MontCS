@@ -49,13 +49,14 @@ watch(() => state.value?.licensed, signIn)
 
 let timer: ReturnType<typeof setInterval>
 // While the window is hidden (MontCS in the background) the engine is not asked every second; once shown, at once.
-const visible = () => { if (!document.hidden) { refresh(); signIn() } }
+const tick = () => { if (!document.hidden) refresh() }
+const visible = () => { tick(); signIn() }  // asked once each time it is shown, not every second: that would keep taking the focus
 onMounted(async () => {
   if (label !== 'main') return
   if (shell) await listen('signed-in', () => refresh())
   for (const [name, fn] of [['dragover', dragOver], ['dragleave', dragLeave], ['drop', dropFiles]] as const) addEventListener(name, fn as any)
   await connect()
-  refresh(); timer = setInterval(visible, 1000)
+  refresh(); timer = setInterval(tick, 1000)
   document.addEventListener('visibilitychange', visible)
   offerUpdate()
   ;(window as any).montage = useMontage()  // for the browser console
