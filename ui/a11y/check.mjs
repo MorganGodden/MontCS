@@ -106,6 +106,10 @@ try {
     await step(`the ${name} slideover`, () => page.getByRole('button', { name: new RegExp(`^${name}`) }).first().click())
     await page.keyboard.press('Escape'); await page.waitForTimeout(300)
   }
+  await open('unrecorded'); await check('clips that are not recorded yet')
+  await step('a clip whose gun cam is not recorded yet', () => page.locator('[role=option]').first().click())
+  await open('failed'); await check('a clip that cannot be shown')
+  await step('the sentence of a clip that cannot be shown', () => page.locator('[role=option]').first().click())
   await open('ready', 'main', { width: 720, height: 560 }); await check('ready, in the smallest window')
   await step('a seam, in the smallest window', () => page.locator('button[aria-label^="Transition into"]').nth(1).click())
   await open('first-run', 'main', { width: 720, height: 560 }); await check('first run, in the smallest window')

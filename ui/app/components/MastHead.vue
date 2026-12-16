@@ -4,12 +4,14 @@ const { state, changed, openStep, exportVideo, undo } = useMontage()
 const next = useNextStep()
 const number = computed(() => (state.value?.videos.length ?? 0) + 1)
 const off = computed(() => next.value.kind === 'record' ? 'Ready once its clips are recorded'
+  : next.value.kind === 'failed' ? 'Ready once every clip can be shown'
   : next.value.kind === 'preparing' || next.value.kind === 'job' ? 'Ready once the preview is prepared' : 'Ready once you have a video')
 </script>
 
 <template>
   <header class="flex h-18 shrink-0 items-center gap-5.5 border-b border-default ps-4.5 pe-8 max-[860px]:gap-4 max-[860px]:pe-5">
-    <h1 class="-mt-1.5 -mb-2.5 leading-none"><TheSignature :width="136" /></h1>
+    <!-- slapped on: it hangs over the rule, into the stage's empty top padding -->
+    <h1 class="mt-0.5 self-start leading-none"><TheSignature :width="160" /></h1>
     <span class="font-mono text-[11px] tracking-[.14em] whitespace-nowrap text-primary uppercase max-[860px]:hidden">Video No. {{ number }}</span>
     <UButton v-if="changed" class="whitespace-nowrap text-muted hover:text-highlighted" @click="undo">Undo my changes</UButton>
     <nav aria-label="MontCS" class="ms-auto flex items-center gap-6.5 max-[860px]:gap-4">

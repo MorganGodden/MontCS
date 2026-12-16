@@ -89,7 +89,10 @@ async function refresh() {
   polling = true
   try {
     state.value = await api('/state')
-    const s = state.value, now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed])  // what a new plan needs
+    // what a new plan needs; a finished recording or gun cam job may have added only a gun cam, which the clips do not show.
+    // Not a failed gun cam job: the new plan would start it again, for ever
+    const s = state.value, recorded = s.jobs.findLast((j: any) => j.kind === 'start' ? ['done', 'failed'].includes(j.state) : j.kind === 'camera' && j.state === 'done')?.id
+    const now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed, recorded])
     const names = s.videos.map((v: any) => v.name)
     if (videoNames && names.some((n: string) => !videoNames!.includes(n))) {
       Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {}, emphasis: {}, seconds: null })  // the next video starts fresh
@@ -118,7 +121,7 @@ async function plan() {
   for (const key in choice.cuts) if (next && !pairs.has(key)) delete choice.cuts[key]
   if (next?.shots.length) {
     const file = state.value.songs.find((s: any) => s.id === next.song).file
-    // The preview finds a shot's small copies by its id: give it the ones to play (video), gun cam or first person.
+    // The preview finds a shot's small copies by its id: give it the ones to play (video), if they are there.
     // That is not a clip's id any more, so whether the clip is ready goes by the id in the draft.
     const ready = new Set(state.value.clips.filter((c: any) => c.ready).map((c: any) => c.id))
     const shots = next.shots.map((s: any) => ({ ...s, id: s.video ?? s.id }))

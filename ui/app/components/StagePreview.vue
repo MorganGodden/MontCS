@@ -27,14 +27,17 @@ onUnmounted(() => removeEventListener('keydown', key))
 watch(() => choice.formats, formats => preview.value?.show(formats))
 
 const at = computed(() => Math.max(draft.value?.shots.findLastIndex((s: any) => s.times[0] <= span.value[0] + time.value) ?? -1, 0))
-/** What shows over the picture: nothing once the clip under the playhead has its preview files. */
+/** What shows over the picture: nothing once the clip under the playhead has the preview files chosen for it. Until then it
+ * says what is missing; other footage never plays in its place. */
 const card = computed(() => {
   const shot = draft.value?.shots[at.value]
   if (!shot) return { title: 'Your preview shows here', lines: [] }
   if (preview.value && !preview.value.works) return { title: 'No preview here', lines: ['It needs WebGL and WebCodecs, which are not available here. Exporting still works.'] }
   const c = clip(shot.id)
-  if (!c || c.ready) return null
-  return { title: kills(c), lines: [`${c.weapons.join(', ')} · ${mapName(c.map)}, round ${c.round}`], small: c.recorded ? 'Preparing the preview' : 'Not recorded yet' }
+  if (!c || (c.ready && shot.video)) return null
+  const what = `${c.weapons.join(', ')} · ${mapName(c.map)}, round ${c.round}`
+  if (shot.failed) return { title: kills(c), lines: [what, shot.failed], small: 'Cannot be shown' }
+  return { title: kills(c), lines: [what], small: !shot.unrecorded ? 'Preparing the preview' : c.recorded ? 'Gun cam not recorded yet' : 'Not recorded yet' }
 })
 const NUM = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
 /** The figure caption: the clip under the playhead, in words. */

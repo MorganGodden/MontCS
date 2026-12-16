@@ -80,17 +80,17 @@ as for the killfeed on vertical (`with_callout` in `edit.py`), and replaces that
 
 ## Gun cam
 
-Clips can also be filmed by a free camera that follows you: beside the rifle, facing you, or circling you. In the timeline, click a clip and change how it is filmed in its sentence:
+Clips can also be filmed by a free camera that follows you: behind your gun, facing you, or circling you. In the timeline, click a clip and change how it is filmed in its sentence:
 
 - Gun cam: the whole clip from the free camera.
 - Gun cam from the kill: first person, then the free camera from just before the last kill.
 - Replay after: the clip in first person, then its last kill again from the free camera, after a white flash. Replays do not count towards the minute.
 
-The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay); switch "Gun cam on the drop" off under More settings. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the clip plays in first person.
+The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay); switch "Gun cam on the drop" off under More settings. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the preview shows a card instead of the clip that says it is not recorded yet. Using a recorded camera in another way (the whole clip instead of from the kill) needs no new recording: its preview is made by itself in a few seconds.
 
 - How it works: the camera's place for every tick comes from the demo (`guncam.py`). Just before CS2 starts, the script CS Demo Manager starts it through (`data/headless.sh`) adds one camera move per tick to the demo's `.dem.json`. CS2 moves the camera only on ticks, so these are recorded at 128 fps, two frames per tick, and rewritten once to keep the frame of each tick that matches the camera (`guncam.steady`).
-- The camera does not know the map, so it can go through walls. Pick another angle then. The demo does not say where the rifle is, only where you are and look, so the rifle camera follows your view: running and recoil move the rifle in the picture, and sometimes out of it.
-- Needs Steam's Linux runtime (SteamLinuxRuntime_sniper). If filming fails, the clip stays in first person.
+- The camera does not know the map, so it can go through walls. Pick another angle then. The demo does not say where the gun is, only where you are and look, so the gun camera follows your view: running and recoil move the gun in the picture, and for a moment while you crouch or stand up it dips and your head can show.
+- Needs Steam's Linux runtime (SteamLinuxRuntime_sniper). If filming fails, the clip says so and the video cannot be exported until you try again, film it another way or leave it out. MontCS never uses other footage or another clip in its place.
 
 ## Good to know
 

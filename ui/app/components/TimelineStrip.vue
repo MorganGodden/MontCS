@@ -18,7 +18,7 @@ const shots = computed(() => {
     return {
       s, c, i, length, at,
       marks: s.times.slice(1, -1).map((k: number) => (k - s.times[0]) / length * 100),
-      rest: `${s.parent ? ', the replay' : ''}, ${c.weapons.join(', ')}, ${mapName(c.map)} round ${c.round}. Clip ${i + 1} of ${all.length}${s.drop ? ', the drop' : ''}.`,
+      rest: `${s.parent ? ', the replay' : ''}, ${c.weapons.join(', ')}, ${mapName(c.map)} round ${c.round}. Clip ${i + 1} of ${all.length}${s.drop ? ', the drop' : ''}.${s.failed ? ` Cannot be shown. ${s.failed}` : s.unrecorded ? ` ${c.recorded ? 'Its gun cam is not' : 'Not'} recorded yet.` : ''}`,
       mine: i > 0 && cut(all[i - 1], s) in choice.cuts,
       way: i > 0 ? (state.value.moves[s.kind] ?? state.value.ordinary[s.kind] ?? s.kind) : '',
     }
@@ -163,6 +163,7 @@ const lane = 'self-center font-serif text-[17px] text-muted italic'
               <li class="flex items-center gap-2.5"><i class="h-3 w-[3px] rounded-full bg-(--color-outline)" />Ordinary cut</li>
               <li class="flex items-center gap-2.5"><i class="size-2 rotate-45 bg-(--ui-text-highlighted)" />Picked by you</li>
               <li class="flex items-center gap-2.5"><i class="h-2 w-px bg-(--ui-text-highlighted)" />Kill</li>
+              <li class="flex items-center gap-2.5"><i class="h-3 w-4 border border-outline bg-[repeating-linear-gradient(135deg,var(--color-outline)_0_2px,transparent_2px_5px)]" />Not recorded yet</li>
               <li class="flex items-center gap-2.5"><i class="h-3 w-0.5 bg-primary" />The drop: drag the song to move it</li>
             </ul>
           </template>
@@ -193,15 +194,18 @@ const lane = 'self-center font-serif text-[17px] text-muted italic'
             class="@container relative min-w-0 cursor-grab overflow-hidden rounded-[3px] bg-accented bg-cover bg-center p-0 text-start transition-[filter,opacity] hover:brightness-110"
             :class="[drag?.on && drag.from === x.i ? 'z-30 cursor-grabbing opacity-90 shadow-2xl shadow-black' : '', drag?.on && drag.from !== x.i && 'opacity-60']"
             :style="{
-              flex: `${x.length} 1 0`, backgroundImage: x.c.ready ? `url('${engineUrl(`/files/preview/${x.s.video ?? x.c.id}.jpg`)}')` : undefined,
+              flex: `${x.length} 1 0`, backgroundImage: x.c.ready && x.s.video ? `url('${engineUrl(`/files/preview/${x.s.video}.jpg`)}')` : undefined,
               boxShadow: selected === x.s.id && !drag?.on ? 'inset 0 0 0 2px var(--color-gold-400)' : undefined,
               transform: drag?.on && drag.from === x.i ? `translate(${drag.dx}px, -6px) scale(1.04)` : undefined,
             }"
             @click="clickClip(x.i)" @keydown="onKey($event, x.i)" @pointerdown="grab($event, x.i)" @pointermove="pull" @pointerup="release" @pointercancel="drag = null"
           >
+            <!-- not recorded yet, or it cannot be: striped, inside the selection ring -->
+            <i v-if="x.s.unrecorded || x.s.failed" class="absolute inset-0.5 rounded-[2px] border border-outline bg-[repeating-linear-gradient(135deg,rgb(0_0_0/.6)_0_6px,transparent_6px_12px)]" />
             <i v-for="m in x.marks" :key="m" class="absolute top-0 h-2 w-px bg-(--ui-text-highlighted)/80" :style="{ left: `${m}%` }" />
             <b v-if="x.s.drop" class="absolute top-2 left-1.5 rounded-[2px] bg-primary px-1.5 font-mono text-[10px] font-medium text-(--ui-bg)">DROP</b>
             <span class="absolute inset-x-0 bottom-0 hidden bg-linear-to-t from-black/80 to-transparent ps-1.5 pe-2 pt-3 pb-1.5 font-mono text-[11px] leading-none whitespace-nowrap text-(--ui-text-highlighted) @min-[2.25rem]:block">
+              <span v-if="x.s.unrecorded || x.s.failed" aria-hidden="true" class="mb-1.5 hidden @min-[6.5rem]:block">{{ x.s.failed ? 'Failed' : 'Not recorded' }}</span>
               <span class="@min-[4.25rem]:hidden">{{ short(x.c) }}</span><span class="hidden @min-[4.25rem]:inline">{{ kills(x.c) }}</span>
             </span>
             <span class="sr-only">{{ x.rest }}</span>

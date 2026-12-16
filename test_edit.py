@@ -509,7 +509,7 @@ def test_used_clips():
 
 def test_guncam():
     import guncam
-    # the rifle camera sits beside the eyes, on the player's right, and looks where they look
+    # the gun camera sits at the player's right shoulder and looks where they look
     for yaw, right in ((0, (0, -1)), (90, (1, 0))):
         me = {t: {"x": 0, "y": 0, "z": 0, "yaw": yaw, "pitch": 0, "is alive": 1, "is ducking": 0} for t in range(100, 140)}
         tick, x, y, z, pitch, cam_yaw = guncam.track(me, 100, 139, "rifle")[5]
@@ -518,6 +518,9 @@ def test_guncam():
         assert np.allclose([x, y], np.multiply(ahead, a["ahead"]) + np.multiply(right, a["right"]), atol=0.01)
         assert z == moves.EYES + a["up"] and abs(cam_yaw - yaw - a["toward"]) < 1 and tick == 105
         assert abs(pitch - a["tilt"]) < 1
+        # what the player aims at is in the vertical video: the middle 608 of 1920 columns. fov is for a 4:3 picture
+        half = np.tan(np.radians(a["fov"] / 2)) * (16 / 9) / (4 / 3)
+        assert abs(np.tan(np.radians(a["toward"])) / half) < 0.8 * 608 / 1920
     # the face camera turns round to look back at the player
     assert abs(guncam.track(me, 100, 139, "face")[0][5] % 360 - (90 + 180 - 10.3)) < 1
     # camera moves join csdm's own actions of the right sequence, in tick order
@@ -534,6 +537,63 @@ def test_guncam():
     shot = {"start": 10, "end": 20}
     assert csdm.clip_path("d", "p", shot) != csdm.clip_path("d", "p", {**shot, "cam": "rifle"})
     assert csdm.clip_path("d", "p", {**shot, "cam": "rifle"}).name == "d_p_10_20_rifle.mp4"
+
+
+def test_to_record():
+    """A shot needs recording until the picture chosen for it is there, but not a gun cam CS2 could not film."""
+    import app
+    with tempfile.TemporaryDirectory() as tmp:
+        app.clip_file = lambda c: Path(tmp) / f"{c['id']}{c.get('cam', '')}.mp4"
+        shot = {"id": "x", "clip": Path(tmp) / "x.mp4", "camera": None}
+        filmed = {**shot, "camera": {"shape": "whole", "angle": "face"}}
+        assert len(app.to_record([shot])) == 1 and len(app.to_record([filmed])) == 2
+        (Path(tmp) / "x.mp4").touch()
+        assert not app.to_record([shot]) and [c["cam"] for c in app.to_record([filmed])] == ["face"]
+        app.broken["x", "face"] = "why"
+        assert not app.to_record([filmed]) and app.why_broken(filmed) == "why" and not app.why_broken(shot)
+        app.broken.clear()
+        (Path(tmp) / "xface.mp4").touch()
+        assert not app.to_record([filmed])
+
+
+def test_unprepared():
+    """A recorded gun cam used in another way needs other small copies, unless it cannot be used."""
+    import app
+    with tempfile.TemporaryDirectory() as tmp:
+        app.clip_file = lambda c: Path(tmp) / f"{c['id']}{c.get('cam', '')}.mp4"
+        app.PREVIEW = Path(tmp) / "preview"
+        app.PREVIEW.mkdir()
+        whole, switch = ({"id": "x", "clip": Path(tmp) / "x.mp4", "camera": {"shape": s, "angle": "face"}} for s in ("whole", "switch"))
+        assert not app.unprepared([whole, switch, {**whole, "camera": None}])  # not recorded yet: to_record's work
+        for name in ("xface.mp4", "xface_switch.mp4", "preview/x-face-switch.mp4"):
+            (Path(tmp) / name).touch()
+        assert not app.unprepared([whole, switch])  # joining needs the first-person recording too
+        whole["clip"].touch()
+        assert app.unprepared([whole, switch]) == [whole]
+        (Path(tmp) / "xface_switch.mp4").unlink()
+        assert app.unprepared([whole, switch]) == [whole, switch]  # exporting needs the joined recording too
+        app.broken["x", "face"] = "why"
+        assert not app.unprepared([whole, switch])
+        app.broken.clear()
+        (Path(tmp) / "xface.mp4").unlink()
+        assert app.footage(whole)[0].name == "xface.mp4"  # never first person in its place
+
+
+def test_inject():
+    """The camera moves' file goes away only once they are in: _record_batch throws the recording away otherwise."""
+    with tempfile.TemporaryDirectory() as tmp:
+        keep, csdm.CAMERAS = csdm.CAMERAS, Path(tmp) / "cam.json"
+        actions = Path(tmp) / "d.json"
+        csdm.CAMERAS.write_text(json.dumps({"actions_file": str(actions), "sequences": {"1": [{"cmd": "x", "tick": 1}]}}))
+        try:
+            csdm.inject()
+        except FileNotFoundError:
+            pass
+        assert csdm.CAMERAS.exists()
+        actions.write_text(json.dumps([{"actions": []}]))
+        csdm.inject()
+        assert not csdm.CAMERAS.exists() and json.loads(actions.read_text())[0]["actions"][0]["cmd"] == "x"
+        csdm.CAMERAS = keep
 
 
 if __name__ == "__main__":

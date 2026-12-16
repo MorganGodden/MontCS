@@ -230,6 +230,7 @@ the canvas shows it, with its light and its peel.
 - **Light:** the highlight follows the pointer while it is over the signature.
 - **The peel:** resting the pointer on it lifts the top-right corner, showing the paper back with a shadow under it.
   Dragging peels it as far as you pull, in any direction inwards; let go and it springs back.
+- **In the masthead** it hangs about 12px over the rule, into the stage's empty top padding, as if slapped on.
 - **Where it goes:** the masthead, the sign-in window and the prompt window, at least 120px wide. Never in copy, and
   never as decoration.
 - **Its name:** it is the window's `<h1>`, named "MontCS".
@@ -244,7 +245,7 @@ The SVG, also the fallback without WebGL2 or with `prefers-reduced-motion`:
 - **Layers:** the same path stroked three times, with round joins: the paper edge (17.5 units), the black outline
   (8.3), then the gold (3.5). Strokes keep the weight the same at every size; a morphology filter does not, because
   it snaps to whole pixels.
-- **Size:** set by its `width` (136 in the masthead, 132 in the sign-in window, 120 in the prompt). It is never
+- **Size:** set by its `width` (160 in the masthead, 132 in the sign-in window, 120 in the prompt). It is never
   scaled with CSS `transform`, which blurs the strokes.
 - **Gold:** a gradient lit by `feSpecularLighting` with an `fePointLight` that follows the pointer; the fingerprint is
   a set of fine rings, roughened and clipped to the letters, laid over in `overlay`.
@@ -295,12 +296,17 @@ Timeline parts are MontCS's own:
 
 - **Clip:** a `role="option"` button in a `role="listbox"`. Its name starts with its visible text ("2 kills, AK-47,
   Dust2 round 3. Clip 1 of 12."). When selected, it has an accent ring. A clip that is not recorded yet is
-  striped, with an Outline edge.
+  striped, with an Outline edge, and says "Not recorded" where that fits. So is a clip whose gun cam is not recorded
+  yet. One that cannot be shown is striped too, and says "Failed"; its name gives the reason.
 - **Transition seam:** a 24px-wide button over the cut. Its name says the transition ("Transition into clip 4:
   a dissolve, picked by you").
 - **Playhead:** a range input, with `aria-valuetext` given as times.
 - **Drop:** a range input on the Song lane, with `aria-valuetext` given as times.
 - **Tags** (DROP, REC): mono 10, accent fill, ink text.
+
+**On the picture,** a clip without the footage chosen for it has a card in place of the picture that says why: "Not recorded
+yet", "Gun cam not recorded yet", "Preparing the preview", or "Cannot be shown" with the reason. Other footage never
+plays in its place, not even first person for a gun cam.
 
 Platform safe zones are data, one entry per platform: name, boxes in per cent, labels. They live in
 `ui/app/utils/zones.ts`, so YouTube Shorts is one more entry when its numbers are known. Until then the View menu
@@ -381,10 +387,12 @@ engine's tests.
     `testdata/plans.json`, and its songs are generated tones.
   - A stub of the Tauri bridge answers `engine`, `settings` and the window label, so the prompt and sign-in windows
     are checked too. Motion is reduced, so nothing is caught mid-animation, except in the one state that checks the WebGL signature.
-- **States checked (27):**
+- **States checked (31):**
   - first run; no matches yet; recording; not enough clips; ready;
   - each word of the video's sentence with its choices open;
   - a clip's sentence, and each of its words open; a transition seam;
+  - clips that are not recorded yet, and the sentence of one whose gun cam is not;
+  - a clip that cannot be shown, and its sentence;
   - More settings; the View menu with safe zones on; the key;
   - each slideover (Library, Exports, Settings);
   - ready, a seam and first run in the smallest window (720×560);

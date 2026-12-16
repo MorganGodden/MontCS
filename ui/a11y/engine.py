@@ -26,7 +26,7 @@ for i, s in enumerate(PLANS["preview"][0]["shots"][:8]):
                   "transition": None if kind in ("cut", "dissolve", "white") else [kind, 24], "camera": None, "parent": None,
                   "curve": [0, 0], "steps": [[0, 0]] * 4 if kind in ("scope", "gun", "portal") else None, "radar": None,
                   "video": f"c{i}", "kind": kind, "fits": ["cut", "dissolve", "white", "slide"] + ([kind] if kind not in ("cut", "dissolve", "white") else []),
-                  "emphasis": i == 3, "hold": 0})
+                  "emphasis": i == 3, "hold": 0, "unrecorded": False, "failed": ""})
 def clips(ready=True, used=()):
     out = [{"id": f"c{i}", "demo": "m1", "map": MAPS[i % 6], "date": "2026-12-10", "round": 3 + i * 2, "kills": 2 + i % 3,
             "weapons": [WEAPONS[i % 6]], "tags": ["headshot"] if i % 2 else [], "score": 10 - i, "used": f"c{i}" in used,
@@ -45,7 +45,7 @@ BASE = {
                 "transitions": "Transitions", "color": "Colour grade", "vignette": "Dark corners", "shots": "Gunshot sounds", "guncam": "Gun cam on the drop"},
     "moves": {"scope": "Through the scope", "portal": "Victim portal", "dive": "Target dive", "gun": "Gun stays", "burn": "Muzzle burn"},
     "ordinary": {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White flash", "slide": "Slide"},
-    "shapes": {"pov": "First person", "whole": "Gun cam"}, "angles": {"rifle": "Beside the rifle", "face": "Facing the player"},
+    "shapes": {"pov": "First person", "whole": "Gun cam"}, "angles": {"rifle": "Behind the gun", "face": "Facing the player"},
     "styles": {"velocity": ["speed", "shutter", "zoom", "shake", "flash", "transitions", "color", "shots"], "cinematic": ["speed", "shutter", "transitions", "color", "vignette"]},
 }
 start, end = SHOTS[0]["times"][0], SHOTS[-1]["times"][-1]
@@ -59,6 +59,8 @@ SCENARIOS = {
     "recording": dict(BASE, clips=clips(ready=False), jobs=[RECORDING]),
     "short": dict(BASE, clips=clips()),
     "ready": dict(BASE, clips=clips()),
+    "unrecorded": dict(BASE, clips=[c | {"recorded": c["id"] != "c2", "ready": c["id"] != "c2"} if c["id"][0] == "c" else c for c in clips()]),
+    "failed": dict(BASE, clips=clips()),
     "signed-out": dict(BASE, licensed=False, clips=[]),
 }
 scenario = "ready"
@@ -124,6 +126,12 @@ class Handler(SimpleHTTPRequestHandler):
             draft = dict(DRAFT, minimum=want, maximum=round(want * 90 / 61), style=body.get("style") or "velocity")
             if scenario == "short":
                 draft["problem"] = f"You are {round(want - draft['seconds'])} seconds of clips short of a one-minute video."
+            if scenario == "unrecorded":  # the first clip's gun cam, and the third clip altogether
+                draft["shots"] = [s | ({"camera": {"shape": "whole", "angle": "rifle"}} if i == 0 else {}) | ({"unrecorded": True, "video": None} if i in (0, 2) else {})
+                                  for i, s in enumerate(SHOTS)]
+                draft.update(missing=2, record_seconds=110)
+            if scenario == "failed":
+                draft["shots"] = [SHOTS[0] | {"camera": {"shape": "whole", "angle": "rifle"}, "video": None, "failed": "CS2 could not record its gun cam."}, *SHOTS[1:]]
             return self.answer(draft)
         return self.answer({"ok": True})
 

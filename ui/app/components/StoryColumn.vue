@@ -26,7 +26,7 @@ const INTO: Record<string, string> = {
   flick: 'with a flick-through', gun: 'with the gun staying', burn: 'with a muzzle burn',
 }
 const CAMERA: Record<string, string> = { pov: 'in first person', whole: 'with the gun cam', switch: 'with the gun cam from the kill', replay: 'with a replay after' }
-const ANGLE: Record<string, string> = { rifle: 'beside the rifle', face: 'facing the player', orbit: 'circling' }
+const ANGLE: Record<string, string> = { rifle: 'behind the gun', face: 'facing the player', orbit: 'circling' }
 const into = (kind: string) => INTO[kind] ?? `with ${(state.value.moves[kind] ?? state.value.ordinary[kind] ?? kind).toLowerCase()}`
 const filmed = (shape: string) => CAMERA[shape] ?? state.value.shapes[shape].toLowerCase()
 // a choice under 'Comes in' leaves out the 'with a' the sentence needs: 'Hard cut', 'The gun staying', 'Through the scope'
@@ -51,7 +51,7 @@ const camera = computed(() => {
   if (!s) return null
   const id = s.parent ?? s.id, film = draft.value.shots.find((x: any) => x.parent === id) ?? draft.value.shots.find((x: any) => x.id === id)
   const shape = film?.camera?.shape ?? 'pov', angle = film?.camera?.angle ?? 'rifle'
-  return { id, shape, angle, waiting: shape !== 'pov' && !(film?.video ?? '').includes(angle), auto: !choice.cams[id] && shape !== 'pov' }
+  return { id, shape, angle, waiting: shape !== 'pov' && Boolean(film?.unrecorded), auto: !choice.cams[id] && shape !== 'pov' }
 })
 const way = computed(() => {
   if (at.value < 1) return null
@@ -76,7 +76,8 @@ const aside = computed(() => {
   const s = shot.value, c = s && clip(s.id), cam = camera.value
   if (!c) return []
   return [c.reused && 'Also in a video you have not published.',
-    cam?.waiting && 'The gun cam is recorded with your next recording; until then this plays in first person.',
+    s.failed && `This clip cannot be shown. ${s.failed}`,
+    cam?.waiting && 'The gun cam is recorded with your next recording.',
     cam?.auto && 'The drop gets the gun cam by itself.',
     way.value?.wanted && way.value.wanted !== way.value.kind && `${cap(into(way.value.wanted))} does not fit here once the clips are on the beat, so it comes in ${into(way.value.kind)}.`,
   ].filter(Boolean) as string[]

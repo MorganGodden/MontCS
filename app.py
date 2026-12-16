@@ -60,8 +60,9 @@ app = Flask(__name__)
 work = queue.Queue()
 jobs = []  # the last 50, newest last: {"id", "kind", "label", "state": waiting|running|done|failed, "text", "fraction"}
 job_ids = itertools.count()
-unplayable = set()  # clips CS2 failed to record since the app started
-no_camera = set()  # (clip id, angle) CS2 failed to film from a free camera since the app started
+# (clip id, camera angle or None for first person): why that footage cannot be shown. It keeps its place in the video and
+# says so: nothing else is ever played or exported for it. Forgotten when the next recording tries again.
+broken = {}
 SWITCH_EARLY = 0.15  # seconds before the last kill a "switch" clip goes from first person to the free camera
 
 
@@ -253,7 +254,7 @@ def choose(body):
     emphasis = body.get("emphasis") or {}  # by clip id; only the rendering reads it, so the server does not get it
     if not isinstance(emphasis, dict) or not all(isinstance(on, bool) for on in emphasis.values()):
         raise ValueError("Unknown kill message choice")
-    usable = [c for c in library() if not c["used"] and c["id"] not in left_out | unplayable]
+    usable = [c for c in library() if not c["used"] and c["id"] not in left_out]
     # The planner is on the server: it gets what it reads of each clip (no files), the songs' beats and the choices.
     best = remote.plan({
         "choice": {"song": song, "style": style, "timing": timing, "off": off, "drop": drop, "order": body.get("order"),
@@ -301,23 +302,31 @@ def is_recorded(clip):
 
 def footage(clip):
     """The recording a planned clip plays and the name of its small copies. clip["camera"] is what edit.with_cameras
-    gave it. First person while the free-camera recording is missing."""
+    gave it. The files may not be there (yet): never other footage instead."""
     cam = clip.get("camera")
-    filmed = cam and clip_file({**clip, "cam": cam["angle"]})
-    if not filmed or not filmed.exists():
+    if not cam:
         return clip["clip"], clip["id"]
+    filmed = clip_file({**clip, "cam": cam["angle"]})
     if cam["shape"] == "switch":
         return filmed.with_name(f"{filmed.stem}_switch.mp4"), f"{clip['id']}-{cam['angle']}-switch"
     return filmed, f"{clip['id']}-{cam['angle']}"
+
+
+def why_broken(clip):
+    """Why a planned clip cannot be shown, or an empty string."""
+    cam = clip.get("camera")
+    return broken.get((clip["id"], None)) or (broken.get((clip["id"], cam["angle"])) if cam else None) or ""
 
 
 def to_record(clips):
     """The recordings these planned clips still need: first person, and the free camera where one is wanted."""
     need = {}
     for c in clips:
+        if why_broken(c):
+            continue
         if not is_recorded(c):
             need[c["id"]] = c
-        if (cam := c.get("camera")) and (c["id"], cam["angle"]) not in no_camera:
+        if cam := c.get("camera"):
             filmed = {**c, "camera": None, "cam": cam["angle"]}
             if not clip_file(filmed).exists():
                 need[c["id"], cam["angle"]] = filmed
@@ -354,7 +363,7 @@ def bad_request(error):
 def state():
     clips = [{k: c[k] for k in ("id", "demo", "map", "date", "round", "kills", "weapons", "tags", "score", "used", "reused")}
              | {"kills": len(c["kills"]), "seconds": (c["end"] - c["start"]) / csdm.TICK, "recorded": is_recorded(c),
-                "ready": (PREVIEW / f"{c['id']}.mp4").exists(), "failed": c["id"] in unplayable} for c in library()]
+                "ready": (PREVIEW / f"{c['id']}.mp4").exists(), "failed": (c["id"], None) in broken} for c in library()]
     return jsonify(clips=clips, matches=[{k: m[k] for k in ("id", "map", "date")} for m in matches()], songs=songs(),
                    videos=videos(), jobs=[job_view(j) for j in jobs[-12:]], sizes=SIZES, effects=edit.EFFECTS, moves=moves.MOVES, ordinary=ORDINARY_NAMES,
                    shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS, licensed=remote.licensed(),
@@ -404,12 +413,15 @@ def show_draft():
     """What the video would be right now, with everything the preview needs to play it."""
     best = choose(request.get_json())
     missing = to_record(best["clips"])
+    # a recorded gun cam used in another way (whole, from the kill) needs other small copies, but not CS2
+    if unprepared(best["clips"]) and not any(j["kind"] == "camera" and j["state"] in ("waiting", "running") for j in jobs):
+        submit("camera", "Preparing the gun cam", lambda progress: prepare_cameras(best["clips"], progress))
     seconds = sum(c["end"] - c["start"] for c in missing) / csdm.TICK
-    # video: the small copies to play, first person until the free camera's are made
+    # video: the small copies to play, none until they are made. failed: why they never will be
     shots = [{k: s[k] for k in ("id", "times", "source", "length", "drop", "transition", "camera", "parent")}
              | {"curve": edit.curve(s, best["preset"]), "steps": s.get("steps"), "radar": s.get("radar"), "hold": s.get("hold", 0),
-                "emphasis": s["emphasis"],
-                "video": stem if (PREVIEW / f"{(stem := footage(c)[1])}.mp4").exists() else c["id"]}
+                "emphasis": s["emphasis"], "unrecorded": bool(to_record([c])), "failed": why_broken(c),
+                "video": stem if not why_broken(c) and (PREVIEW / f"{(stem := footage(c)[1])}.mp4").exists() else None}
              for s, c in zip(best["line"]["shots"], best["clips"])] if best["line"] else []
     for i, shot in enumerate(shots[1:], 1):
         # what the timeline can offer for the cut into this shot: the server's transitions from clips, and the ordinary ones
@@ -579,7 +591,7 @@ def download_music():
 # --- Making a video ------------------------------------------------------
 
 def needs_preview(clip):
-    return (is_recorded(clip) and not clip["used"] and clip["id"] not in unplayable
+    return (is_recorded(clip) and not clip["used"] and (clip["id"], None) not in broken
             and (not (PREVIEW / f"{clip['id']}.mp4").exists() or offers(clip["id"]) == {}))
 
 
@@ -605,14 +617,20 @@ def prepare_previews(clips, progress):
         progress("Making small copies of your clips", fraction=n / len(todo))
         try:
             edit.make_preview(c["clip"], PREVIEW / c["id"])
-        except (RuntimeError, subprocess.CalledProcessError):
+        except (RuntimeError, OSError, subprocess.CalledProcessError):
             traceback.print_exc()
-            unplayable.add(c["id"])  # a damaged recording: leave it out instead of trying forever
+            broken[c["id"], None] = "Its recording is there, but MontCS could not read it."
+
+
+def unprepared(clips):
+    """The free-camera shots that are recorded but still miss their joined recording or small copy."""
+    found = [(c, *footage(c)) for c in clips if c.get("camera") and not why_broken(c) and not to_record([c])]
+    return [c for c, path, stem in found if not (path.exists() and (PREVIEW / f"{stem}.mp4").exists())]
 
 
 def prepare_cameras(clips, progress):
     """The joined recordings and small copies the free-camera shots need, once their recordings are there."""
-    todo = [c for c in clips if c.get("camera") and footage(c)[1] != c["id"] and not (PREVIEW / f"{footage(c)[1]}.mp4").exists()]
+    todo = unprepared(clips)
     for n, c in enumerate(todo):
         progress("Making small copies of the gun cam shots", fraction=n / len(todo))
         path, stem = footage(c)
@@ -621,9 +639,9 @@ def prepare_cameras(clips, progress):
                 guncam.join(c["clip"], clip_file({**c, "cam": c["camera"]["angle"]}),
                             csdm.seconds(c, c["kills"][-1]) - SWITCH_EARLY, path)
             edit.make_preview(path, PREVIEW / stem)
-        except (RuntimeError, subprocess.CalledProcessError):
+        except (RuntimeError, OSError, subprocess.CalledProcessError):
             traceback.print_exc()
-            no_camera.add((c["id"], c["camera"]["angle"]))
+            broken[c["id"], c["camera"]["angle"]] = "Its gun cam recording is there, but MontCS could not read it."
 
 
 @app.post("/start")
@@ -644,7 +662,7 @@ def start():
                 raise
             except RuntimeError as error:
                 notes.append(str(error))
-        failed = no_cam = 0
+        broken.clear()  # try those again
         while True:
             best = choose(body)
             prepare_previews(best["clips"], progress)
@@ -652,7 +670,7 @@ def start():
             missing = to_record(best["clips"])
             if best["problem"] or not missing:
                 break
-            # One match at a time; a clip that fails is replaced by the next best one on the next round.
+            # One match at a time. A clip that fails stays in the video, which then says so.
             group = [c for c in missing if c["demo"] == missing[0]["demo"]]
             later = len(missing) - len(group)
             try:
@@ -660,19 +678,13 @@ def start():
                     f"{text}, {later} more after this" if later else text, **how))
             except csdm.Blocked:
                 raise
-            except (RuntimeError, OSError):
+            except (RuntimeError, OSError) as error:
                 traceback.print_exc()
-            lost = {c["id"] for c in group if not c.get("cam") and not is_recorded(c)}
-            unplayable.update(lost)
-            failed += len(lost)
-            unfilmed = {(c["id"], c["cam"]) for c in group if c.get("cam") and not clip_file(c).exists()}
-            no_camera.update(unfilmed)  # those clips stay, in first person
-            no_cam += len(unfilmed)
-        if failed:
-            notes.append(f"CS2 could not play back {failed} {'clip' if failed == 1 else 'clips'}, which can happen with "
-                         "demos from before a game update.")
-        if no_cam:
-            notes.append(f"The gun cam could not be recorded for {no_cam} {'clip' if no_cam == 1 else 'clips'}; they play in first person.")
+                notes.append(str(error))
+            for c in group:
+                if not clip_file(c).exists():
+                    broken[c["id"], c.get("cam")] = ("CS2 could not record its gun cam." if c.get("cam") else "CS2 could not play it "
+                                                     "back, which can happen with demos from before a game update.")
         return " ".join(notes)
     return submit("start", "Getting your clips ready", task)
 
@@ -688,13 +700,17 @@ def export():
         best = choose(body)
         if best["problem"]:
             raise ValueError(best["problem"])
-        if not all(map(is_recorded, best["clips"])):
+        for n, c in enumerate(best["clips"], 1):
+            if why := why_broken(c):
+                raise ValueError(f"Clip {n} cannot be shown. {why} Leave it out or try again.")
+        if to_record(best["clips"]):
             raise ValueError("Some of these clips are not recorded yet")
         return best
     checked()
 
     def task(progress):
-        best = checked()  # again: these clips may have been published in the meantime
+        prepare_cameras(checked()["clips"], progress)
+        best = checked()  # again: these clips may have been published in the meantime, or their gun cam may be damaged
         line = best["line"]
         for shot, clip in zip(line["shots"], best["clips"]):
             shot.update(clip=footage(clip)[0], art=PREVIEW / clip["id"])

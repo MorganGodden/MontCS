@@ -220,8 +220,10 @@ def write_launcher(size=(1920, 1080)):
     w, h = size
     game = (f'exec nice -n 10 gamescope --backend headless -w {w} -h {h} -W {w} -H {h} -r 240 -- "{runtime}" "$@"'
             if shutil.which("gamescope") else f'exec "{runtime}" "$@"')
-    # csdm has written its actions file by now. Without them the clip records first person, so never stop here.
-    HEADLESS.write_text(f'#!/bin/sh\n{shlex.join(ENGINE)} inject '
+    # csdm has written its actions file by now. CS2 starts even without the camera moves: _record_batch sees it and
+    # throws that recording away.
+    # CS Demo Manager does not pass MONTCS_DATA on, and inject needs it to find CAMERAS.
+    HEADLESS.write_text(f'#!/bin/sh\nMONTCS_DATA={shlex.quote(str(DATA))} {shlex.join(ENGINE)} inject '
                         f'>>"{DATA / "inject.log"}" 2>&1\n{game}\n')
     HEADLESS.chmod(0o755)
     _use_headless(True)
@@ -378,6 +380,7 @@ def record(demo, player, shots, progress=lambda text, **_: None):
         for s, states in zip(cams, positions(demo, cams)):
             # stops a tick early: on the end tick csdm already moves on to the next sequence
             tracks[id(s)] = guncam.actions(guncam.track(states.get(player, {}), s["start"], s["end"] - 1, s["cam"]), s["cam"])
+        cams = [s for s in cams if tracks[id(s)]]  # without moves CS2 would film something else
     # free cameras need another frame rate, so another game launch
     groups = [(g, FPS, (1920, 1080)) for g in batches([s for s in todo if not s.get("cam")], budget)]
     if cams:  # raw frames grow with the picture, so fewer seconds fit on the drive at once
@@ -394,7 +397,7 @@ def record(demo, player, shots, progress=lambda text, **_: None):
 def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
     """tracks: {id(shot): csdm actions} for the shots filmed by a free camera instead of the player's eyes."""
     global recording
-    tracks = tracks or {}
+    planned = {n: tracks[id(s)] for n, s in enumerate(shots, 1) if id(s) in (tracks or {})}
     if not restore_settings():  # also refuses here: csdm force-closes a running game
         raise Blocked("CS2 is running. Close it first, recording would force-close your game.")
     out = DATA / "clips/tmp"
@@ -428,16 +431,17 @@ def _record_batch(demo, player, shots, tracks=None, fps=FPS, size=(1920, 1080)):
     recording = True  # the CS2 this opens is not the player's: closing it asks nothing (Cs2Watch)
     try:
         CAMERAS.unlink(missing_ok=True)
-        if not write_launcher(size) and tracks:  # restore_settings undoes the launcher
+        if not write_launcher(size) and planned:  # restore_settings undoes the launcher
             raise Blocked("Free-camera shots need Steam's Linux runtime (SteamLinuxRuntime_sniper)")
-        if tracks:
-            planned = {n: tracks[id(s)] for n, s in enumerate(shots, 1) if id(s) in tracks}
+        if planned:
             CAMERAS.write_text(json.dumps({"actions_file": f"{config['demoPath']}.json", "sequences": planned}))
         hide_from_friends()
         convars = cfg_dir() / "cs2_machine_convars.vcfg"
         if sink.returncode == 0 and convars.exists():  # the backup undoes this
             convars.write_text(re.sub(r'("sound_device_override[^"]*"\s+)"[^"]*"', rf'\1"{SILENT}"', convars.read_text()))
         run_csdm("video", "--config-file", str(config_file))
+        if planned and CAMERAS.exists():  # inject() removes it once the moves are in: this is not the gun cam
+            raise RuntimeError(f"The gun cam's moves did not reach CS2. The reason is in {DATA / 'inject.log'}")
         for n, s in enumerate(shots, 1):
             # by number: a first-person and a camera recording of the same ticks only differ there
             found = next(out.glob(f"*/sequence-{n}-tick-{s['start']}-to-{s['end']}.mp4"), None)
@@ -459,10 +463,10 @@ def inject():
         return
     import guncam
     todo = json.loads(CAMERAS.read_text())
-    CAMERAS.unlink()
     path = Path(todo["actions_file"])
     sequences = json.loads(path.read_text())
     path.write_text(json.dumps(guncam.merge(sequences, todo["sequences"]), indent=2))
+    CAMERAS.unlink()  # last: tells _record_batch that the moves are in
     print(f"{path.name}: camera moves for sequences {', '.join(todo['sequences'])} of {len(sequences)}")
 
 

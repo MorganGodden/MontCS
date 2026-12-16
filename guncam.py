@@ -1,4 +1,4 @@
-"""Free-camera shots worked out from the demo: a camera beside the rifle, in front of the face, or circling the player.
+"""Free-camera shots worked out from the demo: a camera behind the gun, in front of the face, or circling the player.
 
 CS2 on Linux has no camera scripting, but CS Demo Manager runs console commands on chosen ticks. track() gives one
 spec_goto per tick; csdm.py hands them to CS Demo Manager's action file just before CS2 starts.
@@ -19,13 +19,14 @@ FPS = 128  # free cameras are recorded at two frames per tick, so the frame kept
 #   fov: the camera's field of view in degrees; narrower makes the gun bigger without going closer and into it
 #   lead: ticks ahead of the demo the camera is put (measured: 0 keeps it on the player; 2 to 6 trail behind)
 ANGLES = {
-    # beside the handguard, in front of the shoulder, so neither the gun nor the arm comes into the lens. Tuned by eye on
-    # spikes/guncam (variant d); a narrow view makes the gun big from there.
-    "rifle": {"ahead": 18, "right": 11, "up": -6, "aim": True, "smooth": 1.5, "toward": 22, "tilt": 12, "fov": 45},
+    # behind and just above the gun, so that both the gun and what it is aimed at are in the middle 608 columns, all the
+    # vertical video shows. Tuned by eye on pistols, AK, AWP, shotgun and SMG: they all fit from here. Keep it within about
+    # 15 units of the eyes: CS2 hides the player's head from there, further away it fills the picture.
+    "rifle": {"ahead": -7, "right": 9, "up": 5, "aim": True, "smooth": 1.5, "toward": 6, "tilt": 16, "fov": 70},
     "face": {"ahead": 55, "right": 10, "up": 2, "aim": False, "smooth": 8},
     "orbit": {"ahead": 0, "right": 85, "up": 12, "aim": False, "smooth": 8, "turn": 40},
 }
-NAMES = {"rifle": "Beside the rifle", "face": "Facing the player", "orbit": "Circling"}
+NAMES = {"rifle": "Behind the gun", "face": "Facing the player", "orbit": "Circling"}
 
 
 def _blur(values, sigma):
