@@ -45,8 +45,8 @@ const lookId = () => {
   return useLooks().get(id) ? id : 'velocity'
 }
 /** Defaults changed in the setup window: the next video and this one, unless picked by hand, take them. */
-function takeDefaults() {
-  reloadLooks()
+async function takeDefaults() {
+  await loadLooks().catch(() => {})
   Object.assign(choice, kept())
   plan()
 }

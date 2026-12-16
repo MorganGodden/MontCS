@@ -39,7 +39,7 @@ To publish a release, put the AppImage and its `.sig` in the server's `releases/
 
 ## Run
 
-The first time, after signing in, a setup window sets your defaults for every video: the look, the speed, the effects, the transitions made from your clips and the gun cam on the drop, each with an example beside it (below). Skip it to keep MontCS's own; Settings opens it again.
+The first time, after signing in, a setup window asks for the look of your videos, with an example beside each (below), and Open MontCS is done. "Fine-tune speed, effects and more" goes on to the speed, the effects, the transitions made from your clips and the gun cam on the drop. Skip it to keep MontCS's own; Settings opens it again. It opens at 960×640, or smaller on a small screen, and can be resized down to 760×540.
 
 1. Add a song, once. It is reused until you add others.
 2. Press Get my matches. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
@@ -69,7 +69,9 @@ Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). 
 
 A look is a video's speed, effects, transitions, gun cam, colour and sound, together. MontCS has two, Velocity and Cinematic (`LOOKS` and `PRESETS` in `edit.py`), tagged MontCS, and you can make your own under Looks, at the top: duplicate one and change any of it, with an example of each setting as you change it. Velocity and Cinematic can't be renamed, changed or deleted, and their names are reserved: no look of your own can be called either, in any case (`reserved` in `edit.py`, `isReserved` in `ui/app/utils/looks.ts`). Click the look in the video's sentence to use another for one video; Make default in Looks changes it for the next ones. The switches under More settings apply on top of any look.
 
-Your own looks are kept by the page (`ui/app/composables/useLooks.ts`) and sent with each plan; the server turns one into a preset (`look_preset` there), checking every value by range. MontCS's own looks are never changed. A copy of Velocity plans and renders exactly as Velocity does.
+Your own looks and your default look are kept with your library, in `data/looks.json` (`GET` and `PUT /looks`; looks kept by the page before move there by themselves), and sent with each plan; the server turns one into a preset (`look_preset` there), checking every value by range. No two looks share a name. MontCS's own looks are never changed. A copy of Velocity plans and renders exactly as Velocity does.
+
+To share a look, click Copy to share beside it in Looks: it goes on the clipboard as a short code (its name and settings). Whoever gets it clicks "Add a look someone shared" in Looks and pastes it. The engine checks a shared look like any other before keeping it.
 
 ### Examples
 

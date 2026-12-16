@@ -75,6 +75,7 @@ SCENARIOS = {
     "signed-out": dict(BASE, licensed=False, clips=[]),
 }
 scenario = "ready"
+LOOKS = {"looks": {}, "default": None, "kept": False}  # the person's own looks, kept until the scenario changes
 
 SONG = {"beats": [i * 0.5 for i in range(400)], "bars": list(range(0, 400, 4)), "duration": 200, "drop": 120,
         "peaks": [abs(math.sin(i / 7)) * 0.8 + 0.1 for i in range(1000)]}
@@ -109,6 +110,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.answer(SCENARIOS[scenario])
         if path == "/license":
             return self.answer({"licensed": SCENARIOS[scenario]["licensed"], "why": ""})
+        if path == "/looks":
+            return self.answer(LOOKS)
         if path.startswith("/song/"):
             return self.answer(SONG)
         if path.startswith("/files/music/"):
@@ -119,13 +122,22 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/index.html"
         return super().do_GET()
 
+    def do_PUT(self):
+        global LOOKS
+        n = int(self.headers.get("Content-Length") or 0)
+        if self.path.split("?")[0] == "/looks":
+            LOOKS = {**json.loads(self.rfile.read(n) or b"{}"), "kept": True}
+            return self.answer(LOOKS)
+        return self.answer({"error": "not here"}, status=404)
+
     def do_POST(self):
-        global scenario
+        global scenario, LOOKS
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         path = self.path.split("?")[0]
         if path == "/scenario":
             scenario = body["name"]
+            LOOKS = {"looks": {}, "default": None, "kept": False}
             return self.answer({"ok": True})
         if path == "/draft":
             s = SCENARIOS[scenario]

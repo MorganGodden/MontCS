@@ -59,6 +59,9 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 
 - The default window is 1360×900 and the smallest is 720×560 (`src-tauri/tauri.conf.json`). Check every change at
   1360×900, 1920×1080 and 720×560.
+- The setup window opens at 960×640, or smaller to fit the screen's work area, and is never smaller than 760×540
+  (`open_setup` in `src-tauri/src/main.rs`). Check it at both. Under 900px wide it leaves out the "Your defaults"
+  kicker while the steps show, and under 860px the columns pad 24.
 - Under 1100px wide, the column narrows to 360px and pads 32; the sentence drops to 40px and a clip's headline to 32.
 - Under 860px, the column narrows to 312px and pads 24; the sentence is 34px, a clip's headline 28 and its sentence
   22. The masthead leaves out "Video No.". The stage and the column stay side by side, so the sentence is always in
@@ -73,7 +76,7 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 | Menu (`UDropdownMenu`) | options set rarely: View › Safe zones, Full screen | anything needed to finish a video |
 | Toast (`UToast`) | results: an export is done, an update is ready | errors that need an action (they go in the column) |
 | Small window (prompt, sign-in) | one question or one form: the signature, one sentence, one gold button | more than one task |
-| Medium window (setup, 960×640) | setting the defaults for every video, a step at a time, each option beside its example ([The setup window](#the-setup-window)) | anything about one video |
+| Medium window (setup, 960×640 down to 760×540) | setting the defaults for every video: the look, then, if wanted, the rest a step at a time, each option beside its example ([The setup window](#the-setup-window)) | anything about one video |
 
 ## The sentence
 
@@ -131,8 +134,16 @@ two, **Velocity** and **Cinematic**, and as many of the person's own as they mak
   as with length.
 - **The Looks slideover** (masthead, "Looks") lists every look with a 16:9 swatch, its summary, and tags: IN THIS VIDEO
   (accent) and DEFAULT (Outline edge). Each has Use in this video, Make default and Duplicate; the person's own also
-  Edit and Delete (in Error). "New look" (the outline button) copies the look this video uses. Deleting asks first and
-  says what stays ("Videos you made with it stay as they are"); what used the look gets Velocity.
+  Edit, Copy to share and Delete (in Error). "New look" (the outline button) copies the look this video uses. Deleting
+  asks first and says what stays ("Videos you made with it stay as they are"); what used the look gets Velocity.
+- **Names are their own:** no two looks share a name, in any case or spacing. The name field says why one cannot be
+  kept as it is typed, in Error under it with `aria-invalid`: "You have a look called Night ops already. Give this one
+  another name." A copy, a shared look or a look moved from before gets a free name by itself: "My look 2", "Velocity
+  (yours)".
+- **Sharing:** "Copy to share" puts a look on the clipboard as a code (its name and settings as JSON, marked
+  `"montcs": "look"`), and a toast says how the other person adds it. "Add a look someone shared", under New look,
+  opens a field to paste one into and an "Add look" outline button; a code that cannot be read says so in Error, and
+  one that can becomes one of the person's own.
 - **The look editor** (`LookEditor`) shows every setting in groups with a kicker legend and a rule: Time (speed), On
   the kill (zoom, shake, white flash), Cuts (between clips, into the drop, how often each transition from clips is
   used), Gun cam (on the drop), Picture (contrast, saturation, cool and warm, motion blur, sharpening, dark corners),
@@ -142,42 +153,50 @@ two, **Velocity** and **Cinematic**, and as many of the person's own as they mak
   Above it, the example for the setting being changed plays ([The setup window](#the-setup-window)), with a one-line
   caption: "Zoom: 6%, in My look." Colour, warmth and corners are drawn over an example without them (close, not
   exact); everything else has an example of its own.
-- **In the code:** `utils/looks.ts` (the settings), `composables/useLooks.ts` (the person's own, in localStorage, shared
-  with the setup window), `LooksPanel.vue`, `LookEditor.vue`. The engine reports MontCS's two (`LOOKS` in `edit.py`);
-  the server turns a look of one's own into a preset (`look_preset`), and More settings' switches apply on top of any
-  look.
+- **Kept with the library:** the person's own looks and the default look are kept by the engine in `data/looks.json`
+  (`GET` and `PUT /looks`, checked by `check_looks` in `edit.py`), so they last as long as their clips and videos. The
+  page shows a change at once and keeps it a moment later; looks the page kept before move there the first time.
+- **In the code:** `utils/looks.ts` (the settings, sharing), `composables/useLooks.ts` (the person's own, kept through
+  the engine), `LooksPanel.vue`, `LookEditor.vue`. The engine reports MontCS's two (`LOOKS` in `edit.py`); the server
+  turns a look of one's own into a preset (`look_preset`), and More settings' switches apply on top of any look.
 
 ## The setup window
 
 The medium window the shell opens once this PC is signed in, in place of the main window, until the person finishes or
-skips it; Settings › "Set them up again" opens it again. It sets the defaults for every video, one step at a time.
+skips it; Settings › "Set them up again" opens it again. It sets the defaults for every video, and it asks one thing
+first: the look. People who have not made a video yet should not have to decide more than that.
 
-- **Layout** (960×640, not resizable): a 56px header (the signature at 120 as the `<h1>`, the kicker "Your defaults",
-  and the steps as text buttons on the right, the current one in gold with a 2px accent rule); the step's column on the
-  left, 392px, padded 32, with a serif headline (30px; 40 on Welcome), a standfirst and the choices; the example on the
-  right, 16:9 and as wide as the space, with one line under it: "FIG. 3" in mono and a serif italic caption. Nothing
-  else on the right. A 60px footer: ← Back and "Skip to the end" as text buttons, the gold button last ("Next: Speed",
-  "Open MontCS").
-- **Steps:** Welcome, Look, Speed, Effects, Transitions, Gun cam, Finish. A look of one's own sets the speed, the
-  effects and the gun cam itself, so with "Your own" only Look and Transitions are left. Finish says the choices as one
-  sentence ("They use Velocity at Snap speed, with all nine effects, all seven transitions made from your
-  clips, and the gun cam on the drop."), each word a way back to its step.
+- **Layout** (960×640 down to 760×540, see [Window sizes](#window-sizes)): a 56px header (the signature at 120 as the
+  `<h1>`, the kicker "Your defaults", and, while fine-tuning, the steps as text buttons on the right, the current one in
+  gold with a 2px accent rule); the step's column on the left, 300 to 392px, padded 32, with a serif headline (30px), a
+  standfirst and the choices, scrolling by itself where it does not fit; the example on the right, 16:9, as large as
+  the space allows, with one line under it: "FIG. 3" in mono and a serif italic caption. Nothing else on the right. A
+  60px footer: text buttons, the gold button last.
+- **The look, first:** "Pick a look for your videos." Velocity, Cinematic and Your own. The footer has "Skip, and
+  change nothing", "Fine-tune speed, effects and more" ("Fine-tune its transitions" for a look of one's own) and
+  **Open MontCS**, which is done.
+- **Fine-tuning:** Speed, Effects, Transitions, Gun cam and Finish follow, with ← Back, "Skip to the end" and "Next:
+  Speed". A look of one's own sets the speed, the effects and the gun cam itself, so it gets only Transitions. Finish
+  says the choices as one sentence ("They use Velocity at Snap speed, with all nine effects, all seven transitions made
+  from your clips, and the gun cam on the drop."), each word a way back to its step.
 - **Examples:** every option plays an example beside it: pointing at an option or focusing it plays its own, and a
   checkbox flips it between with and without. Examples are short 16:9 loops of a sample match, rendered by MontCS
   itself (`utils/examples.ts` names them; they are files in `data/examples`). One that is missing shows a card that says
   "Not on this PC yet", never other footage. They play muted and by themselves, with a pause button (Lucide, with a
   tooltip); with reduced motion they wait to be played. Gunshot sounds has "Sound on".
-- **The speed curve** (`SpeedChart`, Speed only): a 136px lane under the step, like the timeline's. The sample clip's
-  speed from its cut in to its cut out across the whole width, whatever its length, on a log scale from 0.42× to 7×
+- **The speed curve** (`SpeedChart`, Speed only): a 136px lane under the step, like the timeline's, as wide as the
+  window (its strokes do not stretch with it). The sample clip's speed from its cut in to its cut out across the whole
+  width, whatever its length, on a log scale from 0.42× to 7×
   that stays put: the line is 2px accent; real time is a 1.5px dashed Muted line; kills are 1px dashed Outline lines;
   beats are ticks along the bottom, taller on each bar. The fastest moment between the kills is numbered beside its
   top. Picking another speed moves the line to the new curve in 450ms, easing in and out (at once with reduced
   motion), while the beats and the number fade out and back. A playhead follows the example; pointing at the curve
   reads it ("0:02.8 · 1.1×"). The `<svg>` is named with a summary of the curve. The curve is edit.py's `speeds()`
   (`utils/speed.ts`), from the timings the engine reports.
-- **Saving:** nothing is kept until "Open MontCS": then the look becomes the default (a look of one's own is saved
-  first), and the speed, effects and transitions go where More settings keeps them. Skip on Welcome changes nothing;
-  closing the window counts as skipping. Either way the shell shows the main window, and its page takes the defaults.
+- **Saving:** nothing is kept until "Open MontCS": then the look becomes the default (a look of one's own is kept
+  first; if it cannot be, a toast says why and the window stays), and, when fine-tuned, the speed, effects and
+  transitions go where More settings keeps them. "Skip, and change nothing" changes nothing; closing the window counts
+  as skipping. Either way the shell shows the main window, and its page takes the defaults.
 
 ## Tokens
 
@@ -460,7 +479,7 @@ engine's tests.
     `testdata/plans.json`, and its songs are generated tones.
   - A stub of the Tauri bridge answers `engine`, `settings` and the window label, so the prompt and sign-in windows
     are checked too. Motion is reduced, so nothing is caught mid-animation, except in the one state that checks the WebGL signature.
-- **States checked (49):**
+- **States checked (53):**
   - first run; no matches yet; recording; not enough clips; ready;
   - each word of the video's sentence with its choices open;
   - a clip's sentence, and each of its words open; a transition seam;
@@ -468,11 +487,11 @@ engine's tests.
   - a clip that cannot be shown, and its sentence;
   - More settings; the View menu with safe zones on; the key;
   - each slideover (Library, Looks, Exports, Settings); editing a look of one's own, a setting of it picked, a name
-    MontCS keeps, and the look word's choices with one;
+    MontCS keeps, the look word's choices with one, adding a shared look, and one that cannot be read;
   - ready, a seam and first run in the smallest window (720×560);
   - the sign-in window, alone and with an error; the prompt window;
-  - the setup window: each step, a look of one's own (with a setting picked, a name MontCS keeps, and its
-    transitions), another speed;
+  - the setup window: the look, a look of one's own (with a setting picked, a name MontCS keeps, and fine-tuning its
+    transitions), each fine-tuning step, another speed; the look and Speed in its smallest size (760×540);
   - ready with motion, where the signature is the WebGL sticker.
 - **Rules:** tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and `best-practice`. A violation fails the
   job. "Needs review" results are listed at the end of the log for a person to check; they do not fail it. Most are

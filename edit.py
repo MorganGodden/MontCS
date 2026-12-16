@@ -1,6 +1,7 @@
 """Beat detection, the looks, and rendering the plan the server makes (remote.py). remap(), speeds() and
 transition_start() are also in the server's planner: keep both the same."""
 import json
+import re
 import subprocess
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -86,6 +87,8 @@ LOOK_KEYS = {k for k in LOOKS["velocity"] if k != "name"}
 def reserved(name):
     """Whether a name is one of MontCS's own looks', in any case or spacing."""
     return " ".join(str(name).split()).lower() in {look["name"].lower() for look in LOOKS.values()}
+
+
 # Effects that can be switched off. Each name is also the preset key it controls.
 EFFECTS = {"speed": "Speed changes", "shutter": "Motion blur", "zoom": "Zoom on kills", "shake": "Shake on kills",
            "flash": "White flashes", "transitions": "Transitions", "color": "Colour grade", "sharpen": "Sharpening",
@@ -98,6 +101,48 @@ CUT = ("fade", 2)
 ORDINARY = {"cut": CUT, "dissolve": ("fade", 24), "white": ("fadewhite", 10), "slide": ("smoothleft", 16),
             "rise": ("smoothup", 16), "zoom": ("zoomin", 16), "blur": ("hblur", 16)}
 FORMATS = ("landscape", "vertical")
+# What a look of one's own may hold: each number's range. The server checks the same (Look in its app.py).
+LOOK_RANGES = {"zoom": (0, 0.15), "shake": (0, 20), "flash": (0, 0.5), "contrast": (0.8, 1.3), "saturation": (0.5, 1.5),
+               "gamma": (0.8, 1.25), "tone": (0, 1), "blur": (0, 1), "sharpen": (0, 1), "corners": (0, 1), "shots": (0, 1)}
+MOST_LOOKS = 100
+
+
+def check_look(look):
+    """A look of one's own, as kept or as someone shared it: every setting there and usable, and a name that is not
+    one of MontCS's. Returns it with only what a look holds."""
+    if not isinstance(look, dict) or not LOOK_KEYS - {"gamma"} <= set(look):
+        raise ValueError("That is not a look MontCS can read.")
+    name = " ".join(str(look.get("name", "")).split())
+    if not 0 < len(name) <= 40:
+        raise ValueError("A look needs a name of 40 characters at most.")
+    if reserved(name):
+        raise ValueError("Velocity and Cinematic are MontCS's own looks. Give yours another name.")
+    look = {"gamma": 1.0, **look, "name": name}
+    number = lambda v, lo, hi: type(v) in (int, float) and lo <= v <= hi
+    cuts = look["cuts"]
+    if not (all(number(look[k], lo, hi) for k, (lo, hi) in LOOK_RANGES.items()) and look["speed"] in (*TIMINGS, "none")
+            and isinstance(cuts, list) and cuts and all(c in ORDINARY for c in cuts if isinstance(c, str))
+            and all(isinstance(c, str) for c in cuts) and len(set(cuts)) == len(cuts) and look["drop"] in ORDINARY
+            and type(look["uses"]) is int and look["uses"] in (1, 2) and look["guncam"] in SHAPES):
+        raise ValueError(f"{name} has a setting MontCS cannot use.")
+    return {k: look[k] for k in ("name", *sorted(LOOK_KEYS))}
+
+
+def check_looks(kept):
+    """The person's own looks, by id, and the default look, as the page keeps them: {"looks", "default"}. No two
+    share a name, in any case or spacing."""
+    looks, default = (kept.get("looks"), kept.get("default")) if isinstance(kept, dict) else (None, None)
+    if not isinstance(looks, dict) or len(looks) > MOST_LOOKS or not all(re.fullmatch(r"own-[a-z0-9]{1,24}", i) for i in looks):
+        raise ValueError("Those are not looks MontCS can keep.")
+    checked = {i: check_look(look) for i, look in looks.items()}
+    seen = set()
+    for look in checked.values():
+        if (name := look["name"].lower()) in seen:
+            raise ValueError(f"Two of your looks are called {look['name']}. Give one another name.")
+        seen.add(name)
+    if default not in (*LOOKS, *checked):
+        raise ValueError("The default look is not one of your looks.")
+    return {"looks": checked, "default": default}
 MIN_SECONDS, MAX_SECONDS = 61, 90  # a little over a minute, so rounding never drops an upload below it
 # How long a video should be at least: what the page offers, and what the server accepts. MIN_SECONDS is the default.
 LENGTHS, SHORTEST_VIDEO, LONGEST_VIDEO = (30, 45, MIN_SECONDS, 90, 120, 180), 15, 600

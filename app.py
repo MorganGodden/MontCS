@@ -50,6 +50,7 @@ ORIGINS = {"tauri://localhost", "http://tauri.localhost", *([] if csdm.FROZEN el
 DATA = csdm.DATA
 DEMOS, MUSIC, OUT, PREVIEW = DATA / "demos", DATA / "music", DATA / "out", DATA / "preview"
 EXAMPLES = DATA / "examples"  # the setup window's example loops (ui/app/utils/examples.ts names them)
+LOOKS = DATA / "looks.json"  # the person's own looks and the default look, with the rest of their library
 SIZES = (10, 25, 50, 100)  # MB
 AUDIO_TYPES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac"}
 # Song search and links: yt-dlp needs a JavaScript runtime to read YouTube. Without both, only files can be added.
@@ -243,11 +244,9 @@ def choose(body):
     # a look of the person's own, as the look editor sets it; the server checks every value and makes it a preset
     look = body.get("look")
     if look is not None:
-        if isinstance(look, dict) and edit.reserved(look.get("name", "")):
-            raise ValueError("Velocity and Cinematic are MontCS's own looks. Give yours another name.")
-        look = {k: v for k, v in look.items() if k != "name"} if isinstance(look, dict) else None
-        if look is None or style or not set(look) <= edit.LOOK_KEYS:
-            raise ValueError("Unknown look")
+        if style:
+            raise ValueError("Ask for one of MontCS's looks or a look of your own, not both")
+        look = {k: v for k, v in edit.check_look(look).items() if k != "name"}
     if song:
         find_song(song)
     all_songs = {s["id"]: s for s in songs()}
@@ -379,6 +378,24 @@ def state():
                    shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS, licensed=remote.licensed(),
                    minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS, lengths=edit.LENGTHS, looks=edit.LOOKS, timings=edit.TIMINGS,
                    styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
+
+
+@app.get("/looks")
+def own_looks():
+    """The person's own looks and the default look. kept: whether they were ever kept (before, the page had them)."""
+    if not LOOKS.exists():
+        return jsonify(looks={}, default=None, kept=False)
+    return jsonify(**json.loads(LOOKS.read_text()), kept=True)
+
+
+@app.put("/looks")
+def keep_looks():
+    """Keeps the person's own looks and the default look, all of them at once, once they are all usable."""
+    kept = edit.check_looks(request.get_json(silent=True))
+    part = LOOKS.with_suffix(".json.part")
+    part.write_text(json.dumps(kept))
+    part.replace(LOOKS)  # whole or not at all
+    return jsonify(**kept, kept=True)
 
 
 @app.get("/license")

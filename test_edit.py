@@ -497,6 +497,36 @@ def test_looks():
     assert app.look_name({"look": {"name": "Night/ops <1>"}}) == "Nightops 1" and app.look_name({}) == "Your own look"
 
 
+def test_keeping_looks():
+    """Looks of one's own are kept with the library, whole, with names of their own, and only when usable."""
+    import app
+    mine = {**edit.LOOKS["velocity"], "name": " Night  ops ", "zoom": 0.12}
+    assert edit.check_look(mine)["name"] == "Night ops" and "filter" not in edit.check_look({**mine, "filter": "x"})
+    assert edit.check_look({k: v for k, v in mine.items() if k != "gamma"})["gamma"] == 1.0  # shared without one
+    for wrong in ({"name": "CINEMATIC"}, {"name": " "}, {"zoom": 0.5}, {"zoom": True}, {"uses": 3}, {"cuts": []},
+                  {"cuts": ["portal"]}, {"cuts": ["cut", "cut"]}, {"cuts": [{}]}, {"speed": "warp"}, {"guncam": "drone"}):
+        try:
+            edit.check_look({**mine, **wrong})
+            raise AssertionError(f"kept {wrong!r}")
+        except ValueError:
+            pass
+    with tempfile.TemporaryDirectory() as tmp:
+        keep, app.LOOKS = app.LOOKS, Path(tmp) / "looks.json"
+        client, app.PORT = app.app.test_client(), 5999
+        url, host = f"/looks?t={app.TOKEN}", {"Host": "127.0.0.1:5999"}
+        try:
+            assert client.get(url, headers=host).get_json() == {"looks": {}, "default": None, "kept": False}
+            kept = client.put(url, json={"looks": {"own-a1": mine}, "default": "own-a1"}, headers=host).get_json()
+            assert kept["looks"]["own-a1"]["name"] == "Night ops" and kept["default"] == "own-a1" and kept["kept"]
+            assert client.get(url, headers=host).get_json() == kept
+            for wrong in ({"looks": {"own-a1": mine, "own-b2": {**mine, "name": "night OPS"}}, "default": "velocity"},  # the same name
+                          {"looks": {"own-a1": mine}, "default": "own-zz"}, {"looks": {"../x": mine}, "default": "velocity"}, []):
+                assert client.put(url, json=wrong, headers=host).status_code == 400
+            assert client.get(url, headers=host).get_json() == kept  # nothing kept from those
+        finally:
+            app.LOOKS = keep
+
+
 def test_tidy_beats():
     true = 0.31 + np.arange(200) * 60 / 88
     heard = np.delete(np.round(true / 0.02) * 0.02, [50, 51, 120])  # 20 ms steps, three missed beats

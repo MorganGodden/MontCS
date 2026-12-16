@@ -44,6 +44,7 @@ onMounted(async () => {
   if (shell) await listen('setup-done', () => takeDefaults())
   for (const [name, fn] of [['dragover', dragOver], ['dragleave', dragLeave], ['drop', dropFiles]] as const) addEventListener(name, fn as any)
   await connect()
+  await loadLooks().catch(() => {})  // before the first plan, which asks for the default look
   refresh(); timer = setInterval(tick, 1000)
   document.addEventListener('visibilitychange', visible)
   offerUpdate()

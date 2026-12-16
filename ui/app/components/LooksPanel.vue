@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The Looks slideover (DESIGN.md, Looks): every look, which one this video has and which is the default, and the
-// person's own to edit, copy and delete. MontCS's own, Velocity and Cinematic, carry the MontCS tag: they keep their
-// names, and are never changed or deleted, only duplicated. Editing one shows each
-// setting on the sample clip, as in the setup window; changes save as they are made, and the video follows.
+// person's own to edit, copy, share and delete. MontCS's own, Velocity and Cinematic, carry the MontCS tag: they keep
+// their names, and are never changed or deleted, only duplicated. No two looks share a name. Editing one shows each
+// setting on the sample clip, as in the setup window; changes save as they are made, and the video follows. A look is
+// shared as a code to paste: "Copy to share", and "Add a look someone shared".
 const { choice, lookId, setLook, plan, act } = useMontage()
 const looks = useLooks()
 const editing = ref<string | null>(null)
@@ -10,13 +11,31 @@ const focus = ref<string | null>(null)
 const look = computed(() => editing.value ? looks.mine.value[editing.value] : undefined)
 const nameSays = ref('')  // why the name typed cannot be kept
 watch(editing, () => { nameSays.value = '' })
-/** A new name, kept once it is not empty and not one of MontCS's own looks'. */
+/** Says as it is typed whether a name can be kept: not empty, not MontCS's, not another look's. */
+const checkName = (e: Event) => { nameSays.value = looks.nameSays((e.target as HTMLInputElement).value, editing.value) }
+/** A new name, kept once it can be. */
 function rename(e: Event) {
-  const input = e.target as HTMLInputElement, name = input.value.trim().replace(/\s+/g, ' ')
-  if (!name) { input.value = look.value!.name; nameSays.value = ''; return }
-  if (looks.taken(name)) { nameSays.value = RESERVED_SAYS; return }
-  nameSays.value = ''
-  change({ ...look.value, name })
+  const name = (e.target as HTMLInputElement).value.trim().replace(/\s+/g, ' ')
+  nameSays.value = looks.nameSays(name, editing.value)
+  if (!nameSays.value) change({ ...look.value, name })
+}
+
+// --- Sharing: a look as a code to paste
+const toast = useToast()
+async function share(id: string) {
+  const l = looks.get(id)!
+  try {
+    await navigator.clipboard.writeText(shareCode(l))
+    toast.add({ title: `${l.name} is copied`, description: 'Send it to someone: they add it under Looks, with "Add a look someone shared".' })
+  } catch { toast.add({ title: `MontCS could not copy ${l.name}. Try again.`, color: 'error', duration: 12000 }) }
+}
+const sharing = ref(false), code = ref(''), sharedSays = ref('')
+function addShared() {
+  try {
+    const id = looks.addShared(code.value)
+    toast.add({ title: `${looks.get(id)!.name} is one of your looks now` })
+    sharing.value = false; code.value = ''; sharedSays.value = ''
+  } catch (e: any) { sharedSays.value = e.message }
 }
 watch(look, l => { if (editing.value && !l) editing.value = null })  // deleted elsewhere
 
@@ -70,6 +89,7 @@ const figure = computed(() => {
             <UButton v-if="id !== looks.defaultId.value" class="h-7 text-[13px] text-muted hover:text-highlighted" @click="makeDefault(id)">Make default</UButton>
             <UButton v-if="own" class="h-7 text-[13px] text-muted hover:text-highlighted" :aria-label="`Edit ${l.name}`" @click="edit(id)">Edit</UButton>
             <UButton class="h-7 text-[13px] text-muted hover:text-highlighted" :aria-label="`Duplicate ${l.name}`" @click="duplicate(id)">Duplicate</UButton>
+            <UButton v-if="own" class="h-7 text-[13px] text-muted hover:text-highlighted" :aria-label="`Copy to share: ${l.name}`" @click="share(id)">Copy to share</UButton>
             <UButton v-if="own" class="h-7 text-[13px] text-error hover:text-highlighted" :aria-label="`Delete ${l.name}`" @click="remove(id)">Delete</UButton>
           </div>
         </div>
@@ -79,7 +99,20 @@ const figure = computed(() => {
       <UButton variant="outline" class="h-10 px-4 text-highlighted ring-(--color-outline)" @click="duplicate(lookId())">New look</UButton>
       <span class="text-[13px] text-muted">A copy of the look this video uses, to change.</span>
     </div>
-    <p class="mt-3.5 text-[13px] text-dimmed">Velocity and Cinematic are MontCS's own: they can't be renamed, changed or deleted. Duplicate one to make it yours.</p>
+    <UButton v-if="!sharing" class="mt-2 h-7 text-[13px] text-muted hover:text-highlighted" @click="sharing = true">Add a look someone shared</UButton>
+    <form v-else class="mt-4 grid gap-2" @submit.prevent="addShared">
+      <label for="shared-look" class="text-[13px] text-muted">Paste the look someone shared with you</label>
+      <textarea
+        id="shared-look" v-model="code" rows="3" spellcheck="false" autocomplete="off" :aria-invalid="Boolean(sharedSays)" aria-describedby="shared-look-says"
+        class="w-full resize-y rounded-[4px] border border-accented bg-default p-2 font-mono text-xs text-highlighted outline-none focus-visible:border-primary"
+      />
+      <p id="shared-look-says" role="alert" class="text-[13px] text-error empty:hidden">{{ sharedSays }}</p>
+      <div class="flex items-center gap-4">
+        <UButton type="submit" variant="outline" class="h-10 px-4 text-highlighted ring-(--color-outline)" :disabled="!code.trim()">Add look</UButton>
+        <UButton class="text-[13px] text-muted hover:text-highlighted" @click="sharing = false; code = ''; sharedSays = ''">Cancel</UButton>
+      </div>
+    </form>
+    <p class="mt-3.5 text-[13px] text-dimmed">Velocity and Cinematic are MontCS's own: they can't be renamed, changed or deleted. Duplicate one to make it yours. Your looks are kept with your clips and videos.</p>
   </div>
 
   <div v-else>
@@ -88,7 +121,7 @@ const figure = computed(() => {
     <input
       id="look-name" :value="look.name" autocomplete="off" spellcheck="false" maxlength="40"
       class="mt-1 block h-10 w-full border-0 border-b border-primary bg-transparent px-0.5 font-serif text-[26px] text-highlighted outline-none"
-      :aria-invalid="Boolean(nameSays)" aria-describedby="look-name-says" @change="rename"
+      :aria-invalid="Boolean(nameSays)" aria-describedby="look-name-says" @input="checkName" @change="rename"
     >
     <p id="look-name-says" role="alert" class="text-[13px] text-error empty:hidden">{{ nameSays }}</p>
     <p class="mt-1.5 text-[13px] text-muted">Changes save as you make them.{{ editing === lookId() ? ' This video uses it, so it changes too.' : '' }}</p>

@@ -12,7 +12,8 @@ export type LookKey = Exclude<keyof Look, 'name'>
 export const BUILT_IN = ['velocity', 'cinematic'] as const
 /** MontCS's own looks' names are theirs alone: no look of one's own may take one, in any case or spacing. */
 export const RESERVED_SAYS = 'Velocity and Cinematic are MontCS\'s own looks. Give yours another name.'
-const plainName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
+/** A name as it is compared: trimmed, single-spaced, in lower case. */
+export const plainName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
 export function isReserved(name: string, builtIn: Record<string, Look> = {}) {
   const theirs = Object.values(builtIn).map(l => plainName(l.name))
   return (theirs.length ? theirs : ['velocity', 'cinematic']).includes(plainName(name))
@@ -84,4 +85,27 @@ export function lookFilter(l: Look) {
     filter: `contrast(${l.contrast}) saturate(${l.saturation}) brightness(${l.gamma})`,
     tone: Math.min(l.tone, 1) * 0.5, corners: Math.min(l.corners, 1) * 0.85,
   }
+}
+
+/** A look as a code to share: its name and settings, as text to paste under Looks › Add a shared look. */
+export const shareCode = (look: Look) => JSON.stringify({ montcs: 'look', v: 1, ...look })
+const UNREADABLE = 'That is not a look MontCS can read. Copy all of it, from { to }.'
+/** A look someone shared, read from its code: every setting there and usable (the engine checks again when it keeps
+ * it). Throws, saying why, when it cannot be read. */
+export function readShared(code: string): Look {
+  let got: any
+  try { got = JSON.parse(code.trim()) } catch { throw new Error(UNREADABLE) }
+  if (!got || typeof got !== 'object' || got.montcs !== 'look') throw new Error(UNREADABLE)
+  const name = typeof got.name === 'string' ? got.name.trim().replace(/\s+/g, ' ').slice(0, 40) : ''
+  const usable = (c: Control) => {
+    const v = got[c.id]
+    if (c.kind === 'range') return typeof v === 'number' && v * c.scale! >= c.min! - 1e-9 && v * c.scale! <= c.max! + 1e-9
+    if (c.kind === 'chips') return Array.isArray(v) && v.length > 0 && new Set(v).size === v.length && v.every(x => c.options!.some(o => o[0] === x))
+    return c.options!.some(o => o[0] === v)
+  }
+  const gamma = got.gamma ?? 1
+  if (!name || !CONTROLS.every(usable) || typeof gamma !== 'number' || gamma < 0.8 || gamma > 1.25) {
+    throw new Error(`${name || 'That look'} has a setting MontCS cannot use.`)
+  }
+  return { name, gamma, ...Object.fromEntries(CONTROLS.map(c => [c.id, got[c.id]])) } as Look
 }

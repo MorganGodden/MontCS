@@ -196,10 +196,22 @@ fn open_setup(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
+    // 960x640, or what the screen has room for (a small laptop at 125% has about 614 points of height), and never
+    // under 760x540, where the page still fits: its columns scroll, and its example shrinks to the space left.
+    let (width, height) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|screen| {
+            let room = screen.work_area().size.to_logical::<f64>(screen.scale_factor());
+            ((room.width - 32.0).clamp(760.0, 960.0), (room.height - 48.0).clamp(540.0, 640.0))
+        })
+        .unwrap_or((960.0, 640.0));
     let made = WebviewWindowBuilder::new(app, "setup", WebviewUrl::default())
         .title("Set up MontCS")
-        .inner_size(960.0, 640.0)
-        .resizable(false)
+        .inner_size(width, height)
+        .min_inner_size(760.0, 540.0)
+        .resizable(true)
         .maximizable(false)
         .center()
         .background_color(Color(13, 13, 12, 255))
