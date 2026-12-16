@@ -3,9 +3,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
-const { state, openStep, connect, offerUpdate, refresh, take } = useMontage()
-// The shell also opens this page in small windows of their own: one asks, after CS2 closes, whether to record
-// highlights (label "prompt"), one takes the license key while this PC is not signed in ("sign-in").
+const { state, openStep, connect, offerUpdate, refresh, take, takeDefaults } = useMontage()
+// The shell also opens this page in windows of their own: one asks, after CS2 closes, whether to record highlights
+// (label "prompt"), one takes the license key while this PC is not signed in ("sign-in"), and one sets the defaults
+// for the first time, or again from Settings ("setup").
 const label = (() => { try { return getCurrentWindow().label } catch { return 'main' } })()
 const shell = '__TAURI_INTERNALS__' in window  // not in a plain browser: there the key is entered in the column
 const over = ref(false)  // files are being dragged over the page
@@ -16,6 +17,7 @@ const panels = computed(() => {
   if (!s) return {} as Record<string, { title: string, now: string }>
   return {
     library: { title: 'Library', now: `${plural(s.songs.length, 'song')}, ${plural(s.matches.length, 'match', 'matches')}` },
+    looks: { title: 'Looks', now: 'A look sets the speed, the effects, the cuts, the gun cam, the colour and the sound.' },
     finished: { title: 'Exports', now: plural(s.videos.length, 'video') },
     settings: { title: 'Settings', now: 'How long videos are, MontCS in the background, and your account' },
   } as Record<string, { title: string, now: string }>
@@ -39,6 +41,7 @@ const visible = () => { tick(); signIn() }  // asked once each time it is shown,
 onMounted(async () => {
   if (label !== 'main') return
   if (shell) await listen('signed-in', () => refresh())
+  if (shell) await listen('setup-done', () => takeDefaults())
   for (const [name, fn] of [['dragover', dragOver], ['dragleave', dragLeave], ['drop', dropFiles]] as const) addEventListener(name, fn as any)
   await connect()
   refresh(); timer = setInterval(tick, 1000)
@@ -53,6 +56,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <UApp :tooltip="{ delayDuration: 300 }">
     <RecordPrompt v-if="label === 'prompt'" />
     <SignIn v-else-if="label === 'sign-in'" alone @done="invoke('signed_in')" />
+    <SetupWindow v-else-if="label === 'setup'" />
     <!-- The editor (DESIGN.md, Layout): the masthead; the stage and the column; the timeline, docked. -->
     <div v-else class="flex h-dvh flex-col" :class="{ 'outline-2 -outline-offset-8 outline-dashed outline-primary': over }">
       <MastHead />
@@ -67,6 +71,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
       >
         <template #body>
           <LibraryPanel v-if="openStep === 'library'" />
+          <LooksPanel v-else-if="openStep === 'looks'" />
           <FinishedVideos v-else-if="openStep === 'finished'" />
           <StepSettings v-else-if="openStep === 'settings'" />
         </template>

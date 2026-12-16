@@ -3,7 +3,8 @@
 //
 // It can stay in the background: closing the window then only hides it, and a tray icon brings it back. The engine
 // says when the player closes CS2, and the shell asks in a small window whether to record their highlights.
-// Until this PC is signed in, a small sign-in window takes the main window's place.
+// Until this PC is signed in, a small sign-in window takes the main window's place; then, until the person has set
+// their defaults (or skipped it), the setup window does.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::ffi::CString;
@@ -38,11 +39,12 @@ struct Engine {
 struct Settings {
     background: bool, // closing the window keeps MontCS running
     ask: bool,        // ask to record highlights when the player closes CS2
+    set_up: bool,     // the setup window was finished or skipped
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { background: true, ask: true }
+        Self { background: true, ask: true, set_up: false }
     }
 }
 
@@ -135,10 +137,14 @@ fn watch_engine(app: AppHandle, mut child: Child) {
     });
 }
 
-/// Brings the main window forward, or the sign-in window while this PC is not signed in.
+/// Brings the main window forward, or the sign-in window while this PC is not signed in, or the setup window until
+/// the defaults are set.
 fn show_main(app: &AppHandle) {
     if !has_license(app) {
         return open_sign_in(app);
+    }
+    if !app.state::<Prefs>().0.lock().unwrap().set_up {
+        return open_setup(app);
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -176,6 +182,44 @@ fn open_sign_in(app: &AppHandle) {
     if let Err(error) = made {
         log::error!("could not open the sign-in window: {error}");
     }
+}
+
+/// The medium window that sets the defaults for every video, in place of the main one. The page shows it when its
+/// window is "setup".
+fn open_setup(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+    if let Some(window) = app.get_webview_window("setup") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+    let made = WebviewWindowBuilder::new(app, "setup", WebviewUrl::default())
+        .title("Set up MontCS")
+        .inner_size(960.0, 640.0)
+        .resizable(false)
+        .maximizable(false)
+        .center()
+        .background_color(Color(13, 13, 12, 255))
+        .disable_drag_drop_handler()
+        .build();
+    if let Err(error) = made {
+        log::error!("could not open the setup window: {error}");
+    }
+}
+
+/// The setup window is done, finished or skipped: it is not shown by itself again, and the main window takes its place.
+fn setup_finished(app: &AppHandle) -> Result<(), String> {
+    {
+        let prefs = app.state::<Prefs>();
+        let mut now = prefs.0.lock().unwrap();
+        now.set_up = true;
+        save_settings(app, &now)?;
+    }
+    show_main(app);
+    app.emit_to("main", "setup-done", ()).map_err(|e| e.to_string())
 }
 
 /// The player closed CS2 (not one of the engine's recordings): offer to record their highlights, in a small window of
@@ -275,7 +319,7 @@ async fn save_video(app: AppHandle, name: String) -> Result<bool, String> {
 #[tauri::command]
 fn settings(app: AppHandle, prefs: tauri::State<'_, Prefs>) -> Value {
     let now = prefs.0.lock().unwrap().clone();
-    json!({"background": now.background, "ask": now.ask, "autostart": app.autolaunch().is_enabled().ok()})
+    json!({"background": now.background, "ask": now.ask, "set_up": now.set_up, "autostart": app.autolaunch().is_enabled().ok()})
 }
 
 /// Changes the settings given; returns them all, as settings() does.
@@ -314,6 +358,20 @@ fn signed_in(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|e| e.to_string())
 }
 
+/// Settings asks to set the defaults again: the setup window takes the main window's place.
+#[tauri::command]
+fn setup(app: AppHandle) {
+    open_setup(&app);
+}
+
+/// The setup window kept its choices (the page saved them), or was skipped: the main window takes its place, and
+/// its page takes the new defaults.
+#[tauri::command]
+fn setup_done(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    setup_finished(&app)?;
+    window.destroy().map_err(|e| e.to_string())
+}
+
 /// The prompt's answer: "record" brings the main window and has it start, "never" stops these questions, anything
 /// else only closes the prompt.
 #[tauri::command]
@@ -340,7 +398,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::Builder::new().arg(BACKGROUND_ARG).build())
         .manage(Engine::default())
         .manage(Prefs::default())
-        .invoke_handler(tauri::generate_handler![engine, save_video, settings, set_settings, answer_prompt, sign_in, signed_in])
+        .invoke_handler(tauri::generate_handler![engine, save_video, settings, set_settings, answer_prompt, sign_in, signed_in, setup, setup_done])
         .setup(|app| {
             // Only builds given the signing key's public half and the update address (by CI, through --config) update.
             if app.config().plugins.0.contains_key("updater") {
@@ -377,6 +435,12 @@ fn main() {
                 }
                 // Closed without signing in: as when the main window is closed, which is hidden behind it meanwhile.
                 "sign-in" if !background => app.exit(0),
+                // Closed without finishing: as skipping it, so it does not come back by itself.
+                "setup" => {
+                    if let Err(error) = setup_finished(app) {
+                        log::error!("{error}");
+                    }
+                }
                 _ => {}
             }
         })

@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import queue
+import re
 import secrets
 import shutil
 import signal
@@ -48,6 +49,7 @@ TOKEN = secrets.token_urlsafe(32)
 ORIGINS = {"tauri://localhost", "http://tauri.localhost", *([] if csdm.FROZEN else ["http://localhost:3000"])}
 DATA = csdm.DATA
 DEMOS, MUSIC, OUT, PREVIEW = DATA / "demos", DATA / "music", DATA / "out", DATA / "preview"
+EXAMPLES = DATA / "examples"  # the setup window's example loops (ui/app/utils/examples.ts names them)
 SIZES = (10, 25, 50, 100)  # MB
 AUDIO_TYPES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac"}
 # Song search and links: yt-dlp needs a JavaScript runtime to read YouTube. Without both, only files can be added.
@@ -238,6 +240,12 @@ def choose(body):
     timing = body.get("timing")
     if style not in (None, *edit.PRESETS) or timing not in (None, *edit.TIMINGS) or not set(off) <= {*edit.EFFECTS, *moves.MOVES}:
         raise ValueError("Unknown style, timing or effect")
+    # a look of the person's own, as the look editor sets it; the server checks every value and makes it a preset
+    look = body.get("look")
+    if look is not None:
+        look = {k: v for k, v in look.items() if k != "name"} if isinstance(look, dict) else None
+        if look is None or style or not set(look) <= edit.LOOK_KEYS:
+            raise ValueError("Unknown look")
     if song:
         find_song(song)
     all_songs = {s["id"]: s for s in songs()}
@@ -258,7 +266,7 @@ def choose(body):
     # The planner is on the server: it gets what it reads of each clip (no files), the songs' beats and the choices.
     best = remote.plan({
         "choice": {"song": song, "style": style, "timing": timing, "off": off, "drop": drop, "order": body.get("order"),
-                   "cuts": cuts, "cams": cams, **({"seconds": seconds} if seconds else {})},
+                   "cuts": cuts, "cams": cams, **({"seconds": seconds} if seconds else {}), **({"look": look} if look else {})},
         "clips": [{k: c[k] for k in PLAN_FIELDS} for c in usable],
         "songs": [{"id": s, "uses": all_songs[s]["uses"], "music": {k: read_beats(find_song(s))[k] for k in ("beats", "bars", "drop")}}
                   for s in ([song] if song else all_songs)]})
@@ -288,10 +296,10 @@ def problem(body, best, usable, all_songs):
     if len(best["clips"]) < len(usable):
         return f"This song has no room for a {length_words(want)} video around the drop. Move the drop or pick another song."
     text = f"You are {ceil(want - seconds)} seconds of clips short of a {length_words(want)} video."
-    if body.get("song") or body.get("style"):
-        other = choose({**body, "song": None, "style": None, "drop": None, "order": None})
+    if body.get("song") or body.get("style") or body.get("look"):
+        other = choose({**body, "song": None, "style": None, "look": None, "drop": None, "order": None})
         if not other["problem"]:
-            text += f" You have enough with {all_songs[other['song']]['name']} in the {other['style'].title()} style."
+            text += f" You have enough with {all_songs[other['song']]['name']} in {edit.LOOKS[other['style']]['name']}."
     return text
 
 
@@ -367,7 +375,7 @@ def state():
     return jsonify(clips=clips, matches=[{k: m[k] for k in ("id", "map", "date")} for m in matches()], songs=songs(),
                    videos=videos(), jobs=[job_view(j) for j in jobs[-12:]], sizes=SIZES, effects=edit.EFFECTS, moves=moves.MOVES, ordinary=ORDINARY_NAMES,
                    shapes=edit.SHAPES, angles=guncam.NAMES, links=LINKS, licensed=remote.licensed(),
-                   minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS, lengths=edit.LENGTHS,
+                   minimum=edit.MIN_SECONDS, maximum=edit.MAX_SECONDS, lengths=edit.LENGTHS, looks=edit.LOOKS, timings=edit.TIMINGS,
                    styles={name: [e for e in edit.EFFECTS if edit.preset_without(name)[e]] for name in edit.PRESETS})
 
 
@@ -397,7 +405,7 @@ def song_info(song):
 
 @app.get("/files/<kind>/<name>")
 def files(kind, name):
-    folder = {"music": MUSIC, "out": OUT, "preview": PREVIEW, "radar": DATA / "radar"}.get(kind) or abort(404)
+    folder = {"music": MUSIC, "out": OUT, "preview": PREVIEW, "radar": DATA / "radar", "examples": EXAMPLES}.get(kind) or abort(404)
     if kind == "preview" and name.endswith(".index.json"):  # how to decode a preview file frame by frame
         video = PREVIEW / f"{name.removesuffix('.index.json')}.mp4"
         if video.parent != PREVIEW or not video.is_file():
@@ -714,15 +722,21 @@ def export():
         line = best["line"]
         for shot, clip in zip(line["shots"], best["clips"]):
             shot.update(clip=footage(clip)[0], art=PREVIEW / clip["id"])
-        name = f"{datetime.now():%Y-%m-%d %H.%M.%S} {best['style']}"
+        name = f"{datetime.now():%Y-%m-%d %H.%M.%S} {best['style'] or look_name(body)}"
         with tempfile.TemporaryDirectory(dir=DATA) as tmp:
             made = edit.render(line, find_song(best["song"]), best["preset"], formats, Path(tmp), Path(tmp) / name, progress)
             note = {"clips": [c["id"] for c in best["clips"]], "song": best["song"], "style": best["style"],
-                    "seconds": line["seconds"]}
+                    "seconds": line["seconds"], **({} if best["style"] else {"look": look_name(body)})}
             (OUT / f"{name}.json").write_text(json.dumps(note))
             for video in made:
                 video.replace(OUT / video.name)
     return submit("export", "Making your video", task)
+
+
+def look_name(body):
+    """A look of the person's own by its name, as a video's file name can hold it."""
+    name = (body.get("look") or {}).get("name") if isinstance(body.get("look"), dict) else None
+    return " ".join(re.sub(r"[^\w ()&'+-]", "", str(name or "")).split())[:40] or "Your own look"
 
 
 def find_video(name):

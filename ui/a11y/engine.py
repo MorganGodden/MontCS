@@ -47,6 +47,17 @@ BASE = {
     "ordinary": {"cut": "Hard cut", "dissolve": "Dissolve", "white": "White flash", "slide": "Slide"},
     "shapes": {"pov": "First person", "whole": "Gun cam"}, "angles": {"rifle": "Behind the gun", "face": "Facing the player"},
     "styles": {"velocity": ["speed", "shutter", "zoom", "shake", "flash", "transitions", "color", "shots"], "cinematic": ["speed", "shutter", "transitions", "color", "vignette"]},
+    # edit.py's LOOKS and TIMINGS
+    "looks": {"velocity": {"name": "MontCS (Velocity)", "speed": "snap", "zoom": 0.09, "shake": 9, "flash": 0.22, "cuts": ["slide", "zoom", "white", "blur", "rise"],
+                           "drop": "white", "uses": 2, "guncam": "switch", "contrast": 1.08, "saturation": 1.25, "gamma": 1.06, "tone": 0, "blur": 0.7,
+                           "sharpen": 0.5, "corners": 4 / 7, "shots": 0.55},
+              "cinematic": {"name": "MontCS (Cinematic)", "speed": "glide", "zoom": 0.035, "shake": 0, "flash": 0, "cuts": ["cut", "dissolve"], "drop": "cut",
+                            "uses": 1, "guncam": "replay", "contrast": 1.05, "saturation": 0.88, "gamma": 1.0, "tone": 1, "blur": 0.5, "sharpen": 0.3,
+                            "corners": 2 / 3, "shots": 0.4}},
+    "timings": {"snap": {"speed": 1.2, "min": 0.5, "max": 2.2, "kill": 0.5, "hold": 0.07, "ease": 0.16, "cruise": 1.0, "burst": 4.5, "at": 0.42, "lead": 2, "lead_speed": 1.4},
+                "glide": {"speed": 1.05, "min": 0.6, "max": 1.6, "kill": 0.65, "hold": 0.05, "ease": 0.45, "cruise": 1.05, "burst": 2.0, "at": 0.45, "lead": 3, "lead_speed": 1.05},
+                "impact": {"speed": 0.9, "min": 0.5, "max": 1.6, "kill": 0.5, "hold": 0.22, "ease": 0.09, "cruise": 1.0, "burst": 3.0, "at": 0.5, "lead": 3, "lead_speed": 1.0},
+                "rush": {"speed": 1.6, "min": 0.5, "max": 3.0, "kill": 0.5, "hold": 0.04, "ease": 0.12, "cruise": 1.15, "burst": 6.0, "at": 0.35, "lead": 2, "lead_speed": 1.7}},
 }
 start, end = SHOTS[0]["times"][0], SHOTS[-1]["times"][-1]
 DRAFT = {"song": "s1", "style": "velocity", "seconds": round(end - start, 2), "minimum": 61, "maximum": 90, "problem": "", "shots": SHOTS,
@@ -123,7 +134,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not s["clips"]:
                 return self.answer({"error": "You have no unused clips."}, status=400)
             want = body.get("seconds") or 61
-            draft = dict(DRAFT, minimum=want, maximum=round(want * 90 / 61), style=body.get("style") or "velocity")
+            draft = dict(DRAFT, minimum=want, maximum=round(want * 90 / 61), style=None if body.get("look") else body.get("style") or "velocity")
             if scenario == "short":
                 draft["problem"] = f"You are {round(want - draft['seconds'])} seconds of clips short of a one-minute video."
             if scenario == "unrecorded":  # the first clip's gun cam, and the third clip altogether

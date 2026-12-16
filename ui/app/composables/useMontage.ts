@@ -29,22 +29,34 @@ watch(volume, v => { localStorage.setItem('volume', String(v)); preview.value?.s
 const wanted = new Set<string>()
 // How long videos should be at least, as set in Settings. null: MontCS's own, a little over a minute (state.minimum).
 const length = ref<number | null>((import.meta.client && Number(localStorage.getItem('length'))) || null)
-// What the person decided. null means: decide for me.
+// What the person decided. null means: decide for me. look: this video's look, by id (useLooks); null: the default one.
+// The timing, the effects switched off and the formats stay for the next videos (keepLook), as setup leaves them.
+const kept = () => { const { timing = null, off = [], formats = ['vertical'] } = JSON.parse((import.meta.client && localStorage.getItem('look')) || '{}'); return { timing, off, formats } }
 const choice = reactive<any>({
-  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, seconds: null, style: null, timing: null, off: [], formats: ['vertical'],
-  ...JSON.parse((import.meta.client && localStorage.getItem('look')) || '{}'),
+  song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, seconds: null, look: null, ...kept(),
 })
 let toast: ReturnType<typeof useToast> | null = null
 let songId: string | null = null
 
-const keepLook = () => localStorage.setItem('look', JSON.stringify({ style: choice.style, timing: choice.timing, off: choice.off, formats: choice.formats }))
+const keepLook = () => localStorage.setItem('look', JSON.stringify({ timing: choice.timing, off: choice.off, formats: choice.formats }))
+/** The look this video has: the one picked for it, else the default. */
+const lookId = () => {
+  const id = choice.look ?? useLooks().defaultId.value
+  return useLooks().get(id) ? id : 'velocity'
+}
+/** Defaults changed in the setup window: the next video and this one, unless picked by hand, take them. */
+function takeDefaults() {
+  reloadLooks()
+  Object.assign(choice, kept())
+  plan()
+}
 // a replay (id~replay) is its clip again
 const clip = (id: string | null) => state.value?.clips.find((c: any) => c.id === id?.split('~')[0])
 const cut = (a: any, b: any) => `${a.id}>${b.id}`
 const named = (kind: string) => state.value.moves[kind] ?? state.value.ordinary[kind]
-const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length || Object.keys(choice.emphasis).length || choice.seconds != null))
-/** What the engine is asked for: the choices, with this video's length or else the default one. */
-const asked = () => ({ ...choice, seconds: choice.seconds ?? length.value })
+const changed = computed(() => Boolean(choice.song || choice.drop != null || choice.order || choice.without.length || Object.keys(choice.cuts).length || Object.keys(choice.cams).length || Object.keys(choice.emphasis).length || choice.seconds != null || choice.look != null))
+/** What the engine is asked for: the choices, with this video's look and length, or else the default ones. */
+const asked = () => ({ ...choice, ...lookRequest(lookId(), state.value?.looks ?? {}), seconds: choice.seconds ?? length.value })
 /** A length as the page names it: Over a minute, 45 seconds, 1½ minutes. */
 const lengthName = (s: number) => s === state.value?.minimum ? 'Over a minute' : s === 90 ? '1½ minutes' : s % 60 ? `${s} seconds` : plural(s / 60, 'minute')
 
@@ -95,7 +107,7 @@ async function refresh() {
     const now = JSON.stringify([s.clips, s.songs, s.videos, s.matches, s.licensed, recorded])
     const names = s.videos.map((v: any) => v.name)
     if (videoNames && names.some((n: string) => !videoNames!.includes(n))) {
-      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {}, emphasis: {}, seconds: null })  // the next video starts fresh
+      Object.assign(choice, { song: null, drop: null, order: null, without: [], cams: {}, emphasis: {}, seconds: null, look: null })  // the next video starts fresh
       openStep.value = 'finished'
     }
     videoNames = names
@@ -142,15 +154,17 @@ async function recordHighlights() {
 }
 const exportVideo = () => act(async () => {
   preview.value?.pause()
-  await api('/export', { json: { ...asked(), song: draft.value.song, style: draft.value.style, order: order() } })
+  await api('/export', { json: { ...asked(), song: draft.value.song, order: order() } })
   await refresh()
 })
-const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, seconds: null }); plan() }
+const undo = () => { Object.assign(choice, { song: null, drop: null, order: null, without: [], cuts: {}, cams: {}, emphasis: {}, seconds: null, look: null }); plan() }
 /** The clips in their order. Replays are not in it: they follow their clip. */
 const order = () => draft.value.shots.filter((s: any) => !s.parent).map((s: any) => s.id)
 
-/** Once clips are arranged by hand, the song and style they were arranged for stay. */
-function pin() { choice.song = draft.value.song; choice.style = draft.value.style }
+/** Once clips are arranged by hand, the song and look they were arranged for stay. */
+function pin() { choice.song = draft.value.song; choice.look = lookId() }
+/** This video's look; null: the default one. */
+function setLook(id: string | null) { choice.look = id; plan() }
 function move(id: string, to: number) {
   const ids = order(), from = ids.indexOf(id)
   if (from < 0 || to < 0 || to >= ids.length || to === from) return
@@ -211,7 +225,7 @@ export function useMontage() {
   toast ??= useToast()
   return {
     state, draft, problem, stopped, connect, offerUpdate, selected, openStep, openWord, safeZones, songInfo, preview, time, span, playState, volume, copying, choice, changed,
-    length, lengthName, setLength, setDefaultLength,
+    length, lengthName, setLength, setDefaultLength, lookId, setLook, takeDefaults,
     api, act, refresh, plan, start, exportVideo, undo, keepLook, clip, cut, named,
     move, leaveOut, addSpare, setCut, setCam, setEmphasis, moveDrop, take, download,
   }

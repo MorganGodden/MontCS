@@ -39,11 +39,13 @@ To publish a release, put the AppImage and its `.sig` in the server's `releases/
 
 ## Run
 
+The first time, after signing in, a setup window sets your defaults for every video: the look, the speed, the effects, the transitions made from your clips and the gun cam on the drop, each with an example beside it (below). Skip it to keep MontCS's own; Settings opens it again.
+
 1. Add a song, once. It is reused until you add others.
 2. Press Get my matches. It gets your latest matchmaking games from Steam, picks clips and records them in CS2.
 3. Play the preview, change what you like, then Export video, at the top.
 
-The column on the right describes the video in one sentence ("A 1:04 Velocity cut of 12 clips, set to Night Drive."). Click an underlined word to change it: its choices open under the sentence. Click a clip in the timeline for that clip's own sentence: how it comes in, how it is filmed, and its big kill messages. Speed, effects, transitions and formats are under More settings, beside the state at the top of the column. Songs and matches are in the Library, finished videos in Exports.
+The column on the right describes the video in one sentence ("A 1:04 cut of 12 clips in MontCS (Velocity), set to Night Drive."). Click an underlined word to change it: its choices open under the sentence. Click a clip in the timeline for that clip's own sentence: how it comes in, how it is filmed, and its big kill messages. Speed, effects, transitions and formats are under More settings, beside the state at the top of the column. Songs and matches are in the Library, looks in Looks, finished videos in Exports.
 
 The preview shows every format you export, side by side when that is both, fitted to the space and never wider. Each has a full screen button in its corner (or View › Full screen, F, or double-click it; Space plays, Escape leaves). View › Safe zones shows what TikTok covers. The volume goes in 1% steps, starts at 10% and stays where you leave it.
 
@@ -63,11 +65,28 @@ Closing the window keeps MontCS running, with an icon in the tray (Open, Quit). 
 - Settings changes that default (30 seconds to 3 minutes, `LENGTHS` in `edit.py`; the page keeps your choice). To change it for one video, click its length in the sentence that describes it; the next video goes back to your default. The planner takes 15 seconds to 10 minutes (`seconds` in what it is sent).
 - Clips are used up once you tick their video as published, or free again when you untick or delete it. Clips in unpublished videos can be reused, but only when fresh ones are not enough for the length. Each video's clips are listed in the `.json` file next to it in `data/out`.
 
+## Looks
+
+A look is a video's speed, effects, transitions, gun cam, colour and sound, together. MontCS has two, MontCS (Velocity) and MontCS (Cinematic) (`LOOKS` and `PRESETS` in `edit.py`), and you can make your own under Looks, at the top: duplicate one and change any of it, with an example of each setting as you change it. Click the look in the video's sentence to use another for one video; Make default in Looks changes it for the next ones. The switches under More settings apply on top of any look.
+
+Your own looks are kept by the page (`ui/app/composables/useLooks.ts`) and sent with each plan; the server turns one into a preset (`look_preset` there), checking every value by range. MontCS's own looks are never changed. A copy of Velocity plans and renders exactly as Velocity does.
+
+### Examples
+
+The setup window and the look editor play a short 16:9 loop beside each option: a few seconds of one sample match, rendered by MontCS with that one thing changed, so it shows what an export does (the live preview leaves out motion blur and sharpening). They are `data/examples/<name>.mp4`, named in `ui/app/utils/examples.ts`; one that is missing shows a card that says so. They are not made yet, and not shipped:
+
+- `look-velocity`, `look-cinematic`
+- `speed-snap`, `speed-glide`, `speed-impact`, `speed-rush`, `speed-none`: the same three kills (the speed curve beside it is drawn for that clip, `ui/app/utils/speed.ts`)
+- `effect-<name>-on` and `effect-<name>-off` for `shutter`, `zoom`, `shake`, `flash`, `color`, `sharpen`, `vignette`, `shots` and `killfeed` (the killfeed one is a vertical video; `effect-color-off` and `effect-vignette-off` are what the look editor draws colour and corners over)
+- `transitions-on`, `transitions-off`, and `move-<name>` for each transition made from clips: `scope`, `portal`, `dive`, `radar`, `flick`, `gun`, `burn`
+- `guncam-switch`, `guncam-replay`, `guncam-whole`, `guncam-pov`
+- `cut-<name>` for each ordinary transition: `cut`, `dissolve`, `white`, `slide`, `rise`, `zoom`, `blur`
+
 ## Transitions made from your clips
 
 After recording, the app looks for what each clip offers: the victim's outline, your own flicks, the scope, the muzzle flash, the gun in your hands and where on the map you are. For Map flight it builds a 3D model of the map from its radar picture; the camera leaves from your eyes at one kill and lands in them at the next. Where two clips allow it, the cut uses that. Five of them start from the kill: they hold it still for a beat (half a beat in slow songs) so it can be seen, then move on. Every other cut waits at least half a second after a clip's last kill. Switch any of them off under More settings. To change one transition, click its marker between two clips in the timeline, or the clip after it, and change how it comes in. "Reset transitions" or "Undo my changes" go back to the automatic choice.
 
-- A video uses each one at most twice (once in Cinematic), with ordinary transitions in between. Cutting on the kill makes clips shorter, so there are fewer of these when your clips only just fill a minute.
+- A video uses each one at most twice (once in MontCS (Cinematic); a look of your own says which), with ordinary transitions in between. Cutting on the kill makes clips shorter, so there are fewer of these when your clips only just fill a minute.
 - Looking takes about 15 seconds per clip, once. The first time, it downloads two models (560 MB) to `data/models`. If it fails, ordinary transitions are used; delete the clip's `.json` in `data/preview` to try again.
 - The gun cutout fits this machine's viewmodel settings (`GUN_AREA` in `moves.py`). Maps with two floors have no map flight.
 
@@ -86,7 +105,7 @@ Clips can also be filmed by a free camera that follows you: behind your gun, fac
 - Gun cam from the kill: first person, then the free camera from just before the last kill.
 - Replay after: the clip in first person, then its last kill again from the free camera, after a white flash. Replays do not count towards the minute.
 
-The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay); switch "Gun cam on the drop" off under More settings. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the preview shows a card instead of the clip that says it is not recorded yet. Using a recorded camera in another way (the whole clip instead of from the kill) needs no new recording: its preview is made by itself in a few seconds.
+The drop clip gets one by default (MontCS (Velocity): from the kill, MontCS (Cinematic): a replay, a look of your own: what it says); switch "Gun cam on the drop" off under More settings. A new camera is filmed with your next recording, in its own CS2 run (25 seconds), then about 7 seconds per second of clip. Until then the preview shows a card instead of the clip that says it is not recorded yet. Using a recorded camera in another way (the whole clip instead of from the kill) needs no new recording: its preview is made by itself in a few seconds.
 
 - How it works: the camera's place for every tick comes from the demo (`guncam.py`). Just before CS2 starts, the script CS Demo Manager starts it through (`data/headless.sh`) adds one camera move per tick to the demo's `.dem.json`. CS2 moves the camera only on ticks, so these are recorded at 128 fps, two frames per tick, and rewritten once to keep the frame of each tick that matches the camera (`guncam.steady`).
 - The camera does not know the map, so it can go through walls. Pick another angle then. The demo does not say where the gun is, only where you are and look, so the gun camera follows your view: running and recoil move the gun in the picture, and for a moment while you crouch or stand up it dips and your head can show.
@@ -107,4 +126,4 @@ The drop clip gets one by default (Velocity: from the kill, Cinematic: a replay)
 
 ## Code
 
-`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the engine, `ui/` the page (Nuxt), `src-tauri/` the window. How the page is designed, and how to change it: `DESIGN.md`. Tests: `.venv/bin/python test_edit.py`. Licences of everything shipped: `.venv/bin/python scripts/notices.py` writes `THIRD_PARTY_NOTICES.txt`.
+`csdm.py` talks to CS Demo Manager, finds clips and protects the CS2 install. `edit.py` plans and renders; the two looks are the `PRESETS` at the top, the four ways time can run are the `TIMINGS`. `moves.py` finds, plans and draws the transitions made from your clips, `flight.py` the map flight, `guncam.py` the free camera; `ui/app/utils/preview.js` draws the same ones from the same numbers for the live preview. `app.py` is the engine, `ui/` the page (Nuxt), `src-tauri/` the window and the sign-in, prompt and setup windows. How the page is designed, and how to change it: `DESIGN.md`. Tests: `.venv/bin/python test_edit.py`. Licences of everything shipped: `.venv/bin/python scripts/notices.py` writes `THIRD_PARTY_NOTICES.txt`.

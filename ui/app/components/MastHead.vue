@@ -16,6 +16,7 @@ const off = computed(() => next.value.kind === 'record' ? 'Ready once its clips 
     <UButton v-if="changed" class="whitespace-nowrap text-muted hover:text-highlighted" @click="undo">Undo my changes</UButton>
     <nav aria-label="MontCS" class="ms-auto flex items-center gap-6.5 max-[860px]:gap-4">
       <UButton aria-haspopup="dialog" class="text-muted hover:text-highlighted" @click="openStep = 'library'">Library</UButton>
+      <UButton aria-haspopup="dialog" class="text-muted hover:text-highlighted" @click="openStep = 'looks'">Looks</UButton>
       <UButton v-if="state?.videos.length" aria-haspopup="dialog" class="text-muted hover:text-highlighted" @click="openStep = 'finished'">
         Exports <span class="font-mono text-xs tabular-nums">{{ state.videos.length }}</span>
       </UButton>

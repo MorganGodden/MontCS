@@ -4,7 +4,8 @@
 // in the timeline, and More settings.
 import type { Action, Choice } from '~/utils/choices'
 
-const { state, draft, choice, selected, openWord, openStep, copying, clip, cut, plan, keepLook, length, lengthName, setLength, setCut, setCam, setEmphasis, move, leaveOut, addSpare, start } = useMontage()
+const { state, draft, choice, selected, openWord, openStep, copying, clip, cut, plan, length, lengthName, setLength, setCut, setCam, setEmphasis, move, leaveOut, addSpare, start, lookId, setLook } = useMontage()
+const looks = useLooks()
 const next = useNextStep()
 const shell = '__TAURI_INTERNALS__' in window
 const more = ref(false)
@@ -41,8 +42,9 @@ const song = computed(() => state.value?.songs.find((x: any) => x.id === draft.v
 const videoParts = computed<Part[]>(() => {
   const d = draft.value
   if (!d?.shots.length) return []
-  return [t('A '), w('length', clock(d.seconds), 'the length'), t(' '), w('look', cap(d.style), 'the look'), t(' cut of '),
-    w('clips', plural(d.shots.length, 'clip'), 'the clips'), t(', set to '), w('song', songTitle(song.value?.name ?? ''), 'the song'), t('.')]
+  // the look comes after the clips, so any name reads: "A 1:04 cut of 12 clips in MontCS (Velocity), set to Night Drive."
+  return [t('A '), w('length', clock(d.seconds), 'the length'), t(' cut of '), w('clips', plural(d.shots.length, 'clip'), 'the clips'),
+    t(' in '), w('look', looks.get(lookId())?.name ?? '', 'the look'), t(', set to '), w('song', songTitle(song.value?.name ?? ''), 'the song'), t('.')]
 })
 
 // --- The clicked clip. A replay goes with its clip; the clip that has a replay is filmed in the replay.
@@ -98,9 +100,9 @@ const panel = computed<Panel | null>(() => {
       pick: v => setLength(v === 'default' ? null : v), footer: { label: 'Change your default in Settings', run: () => { openStep.value = 'settings' } },
     }
     case 'look': return {
-      legend: 'Look', name: 'look', value: d.style,
-      items: [{ value: 'velocity', label: 'Velocity', desc: 'Punchy colour, flashes, shake and hard transitions.' }, { value: 'cinematic', label: 'Cinematic', desc: 'Clean cuts, softer colour, no shake.' }],
-      pick: v => { choice.style = v; keepLook(); plan() }, footer: { label: 'Speed, effects and transitions', run: () => { more.value = true; openWord.value = null } },
+      legend: 'Look, for this video', name: 'look', value: lookId(),
+      items: looks.all.value.map(({ id, look }) => ({ value: id, label: look.name, desc: `${id === looks.defaultId.value ? 'Your default. ' : ''}${summary(look)}.` })),
+      pick: v => setLook(v === looks.defaultId.value ? null : v), footer: { label: 'Your looks', run: () => { openStep.value = 'looks' } },
     }
     case 'clips': return {
       legend: `${plural(d.shots.length, 'clip')} in this video, ${spares.value.length} spare`, name: 'clips',

@@ -65,6 +65,21 @@ PRESETS = {
         "sharpen": "unsharp=5:5:0.3", "vignette": "vignette=PI/6"},
 }
 
+# MontCS's two looks as the look editor sets them: the page copies one to start a look of one's own, which the server
+# turns into a preset (look_preset there). zoom is a share of the picture, shake pixels, flash, tone, blur (the shutter),
+# sharpen, corners (of a quarter turn of vignette angle) and shots 0 to 1; cuts and drop are ORDINARY names, uses how
+# many times a video may use each transition from clips, guncam a SHAPES name. A copy of Velocity looks as Velocity does.
+LOOKS = {
+    "velocity": {"name": "MontCS (Velocity)", "speed": "snap", "zoom": 0.09, "shake": 9, "flash": 0.22,
+                 "cuts": ["slide", "zoom", "white", "blur", "rise"], "drop": "white", "uses": 2, "guncam": "switch",
+                 "contrast": 1.08, "saturation": 1.25, "gamma": 1.06, "tone": 0, "blur": 0.7, "sharpen": 0.5,
+                 "corners": 4 / 7, "shots": 0.55},
+    "cinematic": {"name": "MontCS (Cinematic)", "speed": "glide", "zoom": 0.035, "shake": 0, "flash": 0,
+                  "cuts": ["cut", "dissolve"], "drop": "cut", "uses": 1, "guncam": "replay",
+                  "contrast": 1.05, "saturation": 0.88, "gamma": 1.0, "tone": 1, "blur": 0.5, "sharpen": 0.3,
+                  "corners": 2 / 3, "shots": 0.4},
+}
+LOOK_KEYS = {k for k in LOOKS["velocity"] if k != "name"}
 # Effects that can be switched off. Each name is also the preset key it controls.
 EFFECTS = {"speed": "Speed changes", "shutter": "Motion blur", "zoom": "Zoom on kills", "shake": "Shake on kills",
            "flash": "White flashes", "transitions": "Transitions", "color": "Colour grade", "sharpen": "Sharpening",

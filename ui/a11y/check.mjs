@@ -35,7 +35,7 @@ function bridge({ label, base }) {
     transformCallback() { return Math.floor(Math.random() * 1e9) }, unregisterCallback() {},
     async invoke(cmd) {
       if (cmd === 'engine') return { url: base, token: 'x' }
-      if (cmd === 'settings') return { background: true, ask: true, autostart: false }
+      if (cmd === 'settings') return { background: true, ask: true, set_up: true, autostart: false }
       if (cmd.startsWith('plugin:updater')) throw new Error('no updater here')
       return null
     },
@@ -102,8 +102,19 @@ try {
   await page.keyboard.press('Escape')
   await step('the key', () => page.getByRole('button', { name: 'Key' }).click())
   await page.keyboard.press('Escape')
-  for (const name of ['Library', 'Exports', 'Settings']) {
+  for (const name of ['Library', 'Looks', 'Exports', 'Settings']) {
     await step(`the ${name} slideover`, () => page.getByRole('button', { name: new RegExp(`^${name}`) }).first().click())
+    if (name === 'Looks') {
+      await step('the Looks slideover, editing a look of your own', () => page.getByRole('button', { name: 'New look' }).click())
+      await step('the Looks slideover, a setting of the look picked', () => page.getByRole('slider', { name: 'Zoom' }).focus())
+      await step('the Looks slideover, with a look of your own', () => page.getByRole('button', { name: 'Done' }).click())
+      await step('the look word\'s choices, with a look of your own', async () => {
+        await page.keyboard.press('Escape'); await page.waitForTimeout(300)
+        await page.locator('aside p button[aria-label*="the look"]').click()
+      })
+      await page.keyboard.press('Escape')
+      continue
+    }
     await page.keyboard.press('Escape'); await page.waitForTimeout(300)
   }
   await open('unrecorded'); await check('clips that are not recorded yet')
@@ -119,6 +130,20 @@ try {
     await page.evaluate(() => { document.getElementById('sign-in-error').textContent = 'That key is not one MontCS knows. Check it and try again.' })
   })
   await open('ready', 'prompt', { width: 460, height: 264 }); await check('the prompt window')
+  await open('ready', 'setup', { width: 960, height: 640 }); await check('the setup window: welcome')
+  const next = () => page.getByRole('button', { name: /^(Start|Next: )/ }).click()
+  await step('the setup window: look', next)
+  await step('the setup window: your own look', () => page.getByRole('radio', { name: /^Your own/ }).click())
+  await step('the setup window: your own look, a setting picked', () => page.getByRole('slider', { name: 'Zoom' }).focus())
+  await step('the setup window: your own look, its transitions', next)
+  await page.getByRole('button', { name: '← Back' }).click()
+  await page.getByRole('button', { name: /Pick one of MontCS/ }).click()
+  await step('the setup window: speed', next)
+  await step('the setup window: speed, another picked', () => page.getByRole('radio', { name: /^Rush/ }).check())
+  await step('the setup window: effects', next)
+  await step('the setup window: transitions', next)
+  await step('the setup window: gun cam', next)
+  await step('the setup window: finish', next)
   // with motion, the signature is the WebGL sticker (where the browser has WebGL2; otherwise the SVG again)
   await open('ready', 'main', undefined, true)
   await page.locator('header canvas').waitFor({ state: 'visible', timeout: 5000 }).catch(() => console.log('    (no WebGL2 here: the SVG signature)'))

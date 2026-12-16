@@ -31,6 +31,11 @@ const quit = () => act(async () => {
     <USelect v-model="defaultLength" :items="lengths" aria-labelledby="length-label" aria-describedby="length-help" class="w-56" />
     <span id="length-help" class="text-sm text-muted">At least this long: MontCS adds clips until it is. To change it for one video, click its length in the sentence in the column.</span>
   </div>
+  <div v-if="now" class="mb-6 grid gap-1.5 border-b border-default pb-6">
+    <span id="defaults-label" class="text-sm font-medium text-highlighted">Your defaults</span>
+    <span class="text-sm text-muted">The look, the speed, the effects, the transitions and the gun cam every video starts with, with an example of each.</span>
+    <UButton variant="outline" class="mt-1.5 h-10 justify-self-start px-4 text-highlighted ring-(--color-outline)" aria-describedby="defaults-label" @click="act(() => invoke('setup'))">Set them up again</UButton>
+  </div>
   <div v-if="now" class="space-y-6">
     <USwitch
       :model-value="now.ask" label="Ask to record my highlights when I close CS2"

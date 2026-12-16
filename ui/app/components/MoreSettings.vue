@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // More settings (DESIGN.md, The sentence, layer 3): everything else about the video, on one page of the column.
-const { state, draft, choice, plan, keepLook } = useMontage()
+const { state, draft, choice, plan, keepLook, lookId } = useMontage()
 const emit = defineEmits<{ done: [] }>()
 const TIMINGS = [
   { value: 'snap', label: 'Snap', desc: 'Fights in real time, a short burst through the dead time between kills.' },
@@ -24,7 +24,12 @@ function toggleFormat(f: string) {
   const v = choice.formats.includes(f) ? choice.formats.filter((x: string) => x !== f) : [...choice.formats, f]
   if (v.length) { choice.formats = FORMATS.map(x => x.value).filter(x => v.includes(x)); changeLook() }
 }
-const effects = computed(() => state.value.styles[choice.style ?? draft.value?.style ?? 'velocity'].map((e: string) => ({ value: e, label: state.value.effects[e] })))
+// the effects this video's look has to switch off
+const looks = useLooks()
+const effects = computed(() => {
+  const look = looks.get(lookId())
+  return look ? effectsOf(look).filter(e => e in state.value.effects).map((e: string) => ({ value: e, label: state.value.effects[e] })) : []
+})
 const moves = computed(() => Object.entries(state.value.moves).map(([value, label]) => ({ value, label: label as string })))
 const legend = 'pb-2 font-mono text-[11px] tracking-[.14em] text-muted uppercase'
 const row = 'grid cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 py-1.5'

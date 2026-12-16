@@ -16,7 +16,7 @@ const rows = computed(() => state.value.videos.flatMap((v: any) => ['vertical', 
   return {
     v, file, sizes, pick, working,
     title: day ? `${shortDate(day + 'T12:00')}, ${hour}:${minute}` : v.name,
-    about: [v.seconds && clock(v.seconds), kind, style, song].filter(Boolean).join(', '),
+    about: [v.seconds && clock(v.seconds), kind, state.value.looks?.[style]?.name ?? v.look ?? style, song].filter(Boolean).join(', '),
     button: !working ? 'Download' : job.state === 'waiting' ? 'Waiting' : `Making it, ${Math.round((job.fraction ?? 0) * 100)}%`,
   }
 })))

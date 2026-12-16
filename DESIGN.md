@@ -9,8 +9,9 @@ run, these foundations, the signature, and the gold buttons that were tried (the
 earlier, denser "editor" pass is kept on the canvas for comparison. [What the move changed](#what-the-move-changed),
 at the end, lists what changed from the page before.
 
-Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-sentence) · [Tokens](#tokens) ·
-[The signature](#the-signature) · [Parts](#parts) · [States](#states) · [Words](#words) ·
+Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-sentence) · [Looks](#looks) ·
+[The setup window](#the-setup-window) · [Tokens](#tokens) · [The signature](#the-signature) · [Parts](#parts) ·
+[States](#states) · [Words](#words) ·
 [Accessibility](#accessibility) · [The axe check](#the-axe-check) · [Making a change](#making-a-change) ·
 [What the move changed](#what-the-move-changed)
 
@@ -38,7 +39,7 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 
 | Region | Size | Element | Holds |
 |---|---|---|---|
-| Masthead | 72px high | `<header>`, the signature as the `<h1>` | the signature, "Video No. 4" in gold, Undo my changes · Library, Exports, Settings as text buttons · **Export video** |
+| Masthead | 72px high | `<header>`, the signature as the `<h1>` | the signature, "Video No. 4" in gold, Undo my changes · Library, Looks, Exports, Settings as text buttons · **Export video** |
 | Stage | the rest of the width | `<main>` | the picture(s), then one row: the figure caption, and play, time, volume, View |
 | Column | 440px wide | `<aside aria-label="Your video">`, scrolls on its own | the kicker with More settings beside it, the sentence, its choices, the standfirst |
 | Timeline | 192px high, full width | `<section aria-labelledby>` | a 42px bar (count, Add a spare clip, Reset transitions, Key), the ruler, the Clips lane, the Song lane |
@@ -68,17 +69,20 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 | Surface | For | Never for |
 |---|---|---|
 | A page of the column (More settings) | everything else about this video | app-wide options |
-| Slideover (`USlideover`, 560px, serif title) | managing things: Library (matches and clips), Exports, Settings | changing the video being edited |
+| Slideover (`USlideover`, 560px, serif title) | managing things: Library (matches and clips), Looks, Exports, Settings | changing the video being edited |
 | Menu (`UDropdownMenu`) | options set rarely: View › Safe zones, Full screen | anything needed to finish a video |
 | Toast (`UToast`) | results: an export is done, an update is ready | errors that need an action (they go in the column) |
 | Small window (prompt, sign-in) | one question or one form: the signature, one sentence, one gold button | more than one task |
+| Medium window (setup, 960×640) | setting the defaults for every video, a step at a time, each option beside its example ([The setup window](#the-setup-window)) | anything about one video |
 
 ## The sentence
 
 Settings come in three layers, each one step further in, in the same column. Nobody sees more than they asked for.
 
 1. **The sentence.** The video in one sentence, in the serif. Each underlined word is a setting.
-   - The video: "A **1:04** **Velocity** cut of **12 clips**, set to **Night Drive**." Length, look, clips, song.
+   - The video: "A **1:04** cut of **12 clips** in **MontCS (Velocity)**, set to **Night Drive**." Length, clips, look,
+     song. The look comes after the clips, so that any look's name reads in it, the person's own too ("…in Night
+     ops…").
    - A clip, once clicked in the timeline, gets its own headline and sentence: "Four kills with the M4A1-S, on
      Ancient, round 18." "It comes in with **a dissolve**, filmed **in first person**, with big kill messages
      **off**." Transition in, camera, big kill messages. "← The whole video" goes back.
@@ -96,7 +100,8 @@ Settings come in three layers, each one step further in, in the same column. Nob
 
 Rules:
 
-- A sentence has at most four words to change. They are values and nouns ("Velocity", "12 clips"), never verbs.
+- A sentence has at most four words to change. They are values and nouns ("MontCS (Velocity)", "12 clips"), never
+  verbs.
 - The sentence must read as plain English with every possible choice in it. Write the word for the sentence: "It
   comes in with a white flash", not "It comes in White flash". A choice's label may leave out what its legend
   already says ("Comes in" › "White flash"), and "Automatic" says what it is now ("Now a dissolve.").
@@ -105,8 +110,69 @@ Rules:
   - in most videos: a word in a sentence;
   - sometimes: More settings;
   - rarely, or for one platform: a menu;
-  - for every video, once: Settings.
+  - for every video, once: Settings;
+  - a set of settings people make, name and reuse: a look ([Looks](#looks)).
 - A setting lives in one layer only. Never repeat a word's choices in More settings.
+
+## Looks
+
+A look is a video's speed, effects, transitions, gun cam, colour and sound, together and named. There are MontCS's
+two, **MontCS (Velocity)** and **MontCS (Cinematic)**, and as many of the person's own as they make.
+
+- **Where:** the look word in the video's sentence picks one for this video. Its choices are every look, each with a
+  one-line summary ("Snap speed · strong zoom · shake · white flashes · lively cuts · gun cam from the kill"); the
+  default one says "Your default.", and the link further in is "Your looks". The next video goes back to the default,
+  as with length.
+- **The Looks slideover** (masthead, "Looks") lists every look with a 16:9 swatch, its summary, and tags: IN THIS VIDEO
+  (accent) and DEFAULT (Outline edge). Each has Use in this video, Make default and Duplicate; the person's own also
+  Edit and Delete (in Error). "New look" (the outline button) copies the look this video uses. MontCS's own looks are
+  never changed, only duplicated. Deleting asks first and says what stays ("Videos you made with it stay as they
+  are"); what used the look gets MontCS (Velocity).
+- **The look editor** (`LookEditor`) shows every setting in groups with a kicker legend and a rule: Time (speed), On
+  the kill (zoom, shake, white flash), Cuts (between clips, into the drop, how often each transition from clips is
+  used), Gun cam (on the drop), Picture (contrast, saturation, cool and warm, motion blur, sharpening, dark corners),
+  Sound (gunshots). One row each, 116px for the label: a native range with its value in mono on the right, a native
+  select, toggle buttons (`aria-pressed`, at least one on), or a pair of radios. Values read as people read them:
+  "9%", "Off", "+8%", "14 px". Changes save as they are made; the name is a serif input with an accent underline.
+  Above it, the example for the setting being changed plays ([The setup window](#the-setup-window)), with a one-line
+  caption: "Zoom: 6%, in My look." Colour, warmth and corners are drawn over an example without them (close, not
+  exact); everything else has an example of its own.
+- **In the code:** `utils/looks.ts` (the settings), `composables/useLooks.ts` (the person's own, in localStorage, shared
+  with the setup window), `LooksPanel.vue`, `LookEditor.vue`. The engine reports MontCS's two (`LOOKS` in `edit.py`);
+  the server turns a look of one's own into a preset (`look_preset`), and More settings' switches apply on top of any
+  look.
+
+## The setup window
+
+The medium window the shell opens once this PC is signed in, in place of the main window, until the person finishes or
+skips it; Settings › "Set them up again" opens it again. It sets the defaults for every video, one step at a time.
+
+- **Layout** (960×640, not resizable): a 56px header (the signature at 120 as the `<h1>`, the kicker "Your defaults",
+  and the steps as text buttons on the right, the current one in gold with a 2px accent rule); the step's column on the
+  left, 392px, padded 32, with a serif headline (30px; 40 on Welcome), a standfirst and the choices; the example on the
+  right, 16:9 and as wide as the space, with one line under it: "FIG. 3" in mono and a serif italic caption. Nothing
+  else on the right. A 60px footer: ← Back and "Skip to the end" as text buttons, the gold button last ("Next: Speed",
+  "Open MontCS").
+- **Steps:** Welcome, Look, Speed, Effects, Transitions, Gun cam, Finish. A look of one's own sets the speed, the
+  effects and the gun cam itself, so with "Your own" only Look and Transitions are left. Finish says the choices as one
+  sentence ("They use MontCS (Velocity) at Snap speed, with all nine effects, all seven transitions made from your
+  clips, and the gun cam on the drop."), each word a way back to its step.
+- **Examples:** every option plays an example beside it: pointing at an option or focusing it plays its own, and a
+  checkbox flips it between with and without. Examples are short 16:9 loops of a sample match, rendered by MontCS
+  itself (`utils/examples.ts` names them; they are files in `data/examples`). One that is missing shows a card that says
+  "Not on this PC yet", never other footage. They play muted and by themselves, with a pause button (Lucide, with a
+  tooltip); with reduced motion they wait to be played. Gunshot sounds has "Sound on".
+- **The speed curve** (`SpeedChart`, Speed only): a 136px lane under the step, like the timeline's. The sample clip's
+  speed from its cut in to its cut out across the whole width, whatever its length, on a log scale from 0.42× to 7×
+  that stays put: the line is 2px accent; real time is a 1.5px dashed Muted line; kills are 1px dashed Outline lines;
+  beats are ticks along the bottom, taller on each bar. The fastest moment between the kills is numbered beside its
+  top. Picking another speed moves the line to the new curve in 450ms, easing in and out (at once with reduced
+  motion), while the beats and the number fade out and back. A playhead follows the example; pointing at the curve
+  reads it ("0:02.8 · 1.1×"). The `<svg>` is named with a summary of the curve. The curve is edit.py's `speeds()`
+  (`utils/speed.ts`), from the timings the engine reports.
+- **Saving:** nothing is kept until "Open MontCS": then the look becomes the default (a look of one's own is saved
+  first), and the speed, effects and transitions go where More settings keeps them. Skip on Welcome changes nothing;
+  closing the window counts as skipping. Either way the shell shows the main window, and its page takes the defaults.
 
 ## Tokens
 
@@ -231,7 +297,8 @@ the canvas shows it, with its light and its peel.
 - **The peel:** resting the pointer on it lifts the top-right corner, showing the paper back with a shadow under it.
   Dragging peels it as far as you pull, in any direction inwards; let go and it springs back.
 - **In the masthead** it hangs about 12px over the rule, into the stage's empty top padding, as if slapped on.
-- **Where it goes:** the masthead, the sign-in window and the prompt window, at least 120px wide. Never in copy, and
+- **Where it goes:** the masthead, the sign-in window, the prompt window and the setup window, at least 120px wide.
+  Never in copy, and
   never as decoration.
 - **Its name:** it is the window's `<h1>`, named "MontCS".
 
@@ -338,7 +405,7 @@ While a job runs, the sentence still works. Export video stays in the masthead, 
   first."
 - In serif headlines, numbers under ten are words ("Four kills", "Recording seven clips."). Everywhere else they
   are digits, and times are m:ss in mono.
-- Use the same names everywhere: Clips, Song, Look, Length, Formats, Library, Exports, Settings, More settings, Big
+- Use the same names everywhere: Clips, Song, Look, Looks, Length, Formats, Library, Exports, Settings, More settings, Big
   kill messages, Safe zones.
 - Buttons start with a verb. Never "OK", "Submit" or "Click here".
 - An error says what happened, then what to do. A confirmation is only for something that cannot be undone, and
@@ -355,7 +422,7 @@ WCAG 2.2 AA:
 - **Names.**
   - Every control has a visible label or an `aria-label`. An accessible name starts with, or contains, the
     control's visible text (2.5.3).
-  - A word's name is the word, then what it changes: "Velocity: the look. Change it". It has `aria-expanded`, and,
+  - A word's name is the word, then what it changes: "MontCS (Velocity): the look. Change it". It has `aria-expanded`, and,
     while its choices are open, `aria-controls` pointing at them.
   - Choices are native radios in a `fieldset` with a `legend`.
   - Menus have names.
@@ -387,16 +454,18 @@ engine's tests.
     `testdata/plans.json`, and its songs are generated tones.
   - A stub of the Tauri bridge answers `engine`, `settings` and the window label, so the prompt and sign-in windows
     are checked too. Motion is reduced, so nothing is caught mid-animation, except in the one state that checks the WebGL signature.
-- **States checked (31):**
+- **States checked (47):**
   - first run; no matches yet; recording; not enough clips; ready;
   - each word of the video's sentence with its choices open;
   - a clip's sentence, and each of its words open; a transition seam;
   - clips that are not recorded yet, and the sentence of one whose gun cam is not;
   - a clip that cannot be shown, and its sentence;
   - More settings; the View menu with safe zones on; the key;
-  - each slideover (Library, Exports, Settings);
+  - each slideover (Library, Looks, Exports, Settings); editing a look of one's own, a setting of it picked, and the
+    look word's choices with one;
   - ready, a seam and first run in the smallest window (720×560);
   - the sign-in window, alone and with an error; the prompt window;
+  - the setup window: each step, a look of one's own (with a setting picked, and its transitions), another speed;
   - ready with motion, where the signature is the WebGL sticker.
 - **Rules:** tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and `best-practice`. A violation fails the
   job. "Needs review" results are listed at the end of the log for a person to check; they do not fail it. Most are

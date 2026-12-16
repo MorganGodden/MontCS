@@ -473,6 +473,29 @@ def test_lengths():
             assert "seconds" in str(error)
 
 
+def test_looks():
+    """MontCS's looks, as the look editor sets them, are the presets they stand for: a copy of one looks the same."""
+    import app
+    for name, look in edit.LOOKS.items():
+        preset = edit.PRESETS[name]
+        assert set(look) - {"name"} == edit.LOOK_KEYS and look["name"] == f"MontCS ({name.title()})"
+        assert (look["speed"], look["blur"], look["shots"], look["uses"]) == (preset["timing"], preset["shutter"], preset["shots"], preset["repeat"])
+        assert (look["zoom"], look["shake"], look["flash"]) == (preset["zoom"], preset["shake"], preset["flash"])
+        assert look["guncam"] == preset["guncam"][0] and edit.ORDINARY[look["drop"]][0] == preset["drop"][0]
+        assert sorted(set(edit.ORDINARY[c] for c in look["cuts"])) == sorted(set(preset["transitions"]))
+        assert preset["color"].startswith(edit.grade(look["contrast"], look["saturation"], look["gamma"]))
+        assert ("colorbalance" in preset["color"]) == bool(look["tone"])
+        assert np.isclose(eval(preset["vignette"].split("=")[1].replace("PI", "np.pi")), look["corners"] * np.pi / 4)
+        assert preset["sharpen"] == f"unsharp=5:5:{look['sharpen']:g}"
+    for wrong in ({"look": "neon"}, {"look": {"speed": "snap", "filter": "drawtext"}}, {"look": {"speed": "snap"}, "style": "velocity"}):
+        try:
+            app.choose(wrong)
+            raise AssertionError(f"took {wrong!r}")
+        except ValueError as error:
+            assert "look" in str(error)
+    assert app.look_name({"look": {"name": "Night/ops <1>"}}) == "Nightops 1" and app.look_name({}) == "Your own look"
+
+
 def test_tidy_beats():
     true = 0.31 + np.arange(200) * 60 / 88
     heard = np.delete(np.round(true / 0.02) * 0.02, [50, 51, 120])  # 20 ms steps, three missed beats
