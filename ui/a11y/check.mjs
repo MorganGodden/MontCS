@@ -107,6 +107,9 @@ try {
     if (name === 'Looks') {
       await step('the Looks slideover, editing a look of your own', () => page.getByRole('button', { name: 'New look' }).click())
       await step('the Looks slideover, a setting of the look picked', () => page.getByRole('slider', { name: 'Zoom' }).focus())
+      await step('the Looks slideover, a name MontCS keeps', async () => {
+        await page.getByLabel('Name of this look').fill('velocity'); await page.getByLabel('Name of this look').press('Enter')
+      })
       await step('the Looks slideover, with a look of your own', () => page.getByRole('button', { name: 'Done' }).click())
       await step('the look word\'s choices, with a look of your own', async () => {
         await page.keyboard.press('Escape'); await page.waitForTimeout(300)
@@ -135,6 +138,8 @@ try {
   await step('the setup window: look', next)
   await step('the setup window: your own look', () => page.getByRole('radio', { name: /^Your own/ }).click())
   await step('the setup window: your own look, a setting picked', () => page.getByRole('slider', { name: 'Zoom' }).focus())
+  await step('the setup window: your own look, a name MontCS keeps', () => page.getByLabel('Name', { exact: true }).fill('Cinematic'))
+  await page.getByLabel('Name', { exact: true }).fill('My look')
   await step('the setup window: your own look, its transitions', next)
   await page.getByRole('button', { name: '← Back' }).click()
   await page.getByRole('button', { name: /Pick one of MontCS/ }).click()

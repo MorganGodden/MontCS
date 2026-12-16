@@ -25,7 +25,7 @@ const emit = defineEmits<{ pick: [value: any] }>()
           class="grid cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 rounded-md p-2 transition-colors hover:bg-accented"
         >
           <input type="radio" :name="name" :checked="c.value === value" class="mt-0.5 size-[15px] accent-(--color-gold-400)" @change="emit('pick', c.value)">
-          <span class="text-highlighted">{{ c.label }}</span>
+          <span class="text-highlighted">{{ c.label }} <MontcsTag v-if="c.montcs" class="ms-1" /></span>
           <span v-if="c.desc" class="col-start-2 text-[13px] leading-snug text-muted">{{ c.desc }}</span>
         </label>
         <button

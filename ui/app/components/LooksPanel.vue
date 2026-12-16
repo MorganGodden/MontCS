@@ -1,12 +1,23 @@
 <script setup lang="ts">
 // The Looks slideover (DESIGN.md, Looks): every look, which one this video has and which is the default, and the
-// person's own to edit, copy and delete. MontCS's own looks are never changed, only copied. Editing one shows each
+// person's own to edit, copy and delete. MontCS's own, Velocity and Cinematic, carry the MontCS tag: they keep their
+// names, and are never changed or deleted, only duplicated. Editing one shows each
 // setting on the sample clip, as in the setup window; changes save as they are made, and the video follows.
 const { choice, lookId, setLook, plan, act } = useMontage()
 const looks = useLooks()
 const editing = ref<string | null>(null)
 const focus = ref<string | null>(null)
 const look = computed(() => editing.value ? looks.mine.value[editing.value] : undefined)
+const nameSays = ref('')  // why the name typed cannot be kept
+watch(editing, () => { nameSays.value = '' })
+/** A new name, kept once it is not empty and not one of MontCS's own looks'. */
+function rename(e: Event) {
+  const input = e.target as HTMLInputElement, name = input.value.trim().replace(/\s+/g, ' ')
+  if (!name) { input.value = look.value!.name; nameSays.value = ''; return }
+  if (looks.taken(name)) { nameSays.value = RESERVED_SAYS; return }
+  nameSays.value = ''
+  change({ ...look.value, name })
+}
 watch(look, l => { if (editing.value && !l) editing.value = null })  // deleted elsewhere
 
 let soon: ReturnType<typeof setTimeout> | undefined
@@ -26,12 +37,12 @@ function edit(id: string) { editing.value = id; focus.value = null }
 const duplicate = (id: string) => edit(looks.copy(id))
 const remove = (id: string) => act(async () => {
   const l = looks.get(id)!
-  if (!confirm(`Delete ${l.name}? Videos you made with it stay as they are. What uses it now gets MontCS (Velocity).`)) return
+  if (!confirm(`Delete ${l.name}? Videos you made with it stay as they are. What uses it now gets Velocity.`)) return
   const before = lookId()
   looks.remove(id)
   editing.value = null
   if (choice.look === id) setLook(null)  // this video had it: the default now
-  else if (before !== lookId()) plan()  // it was the default: MontCS (Velocity) now
+  else if (before !== lookId()) plan()  // it was the default: Velocity now
 })
 const figure = computed(() => {
   const l = look.value
@@ -49,6 +60,7 @@ const figure = computed(() => {
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2.5">
             <h3 class="font-serif text-[22px] leading-tight text-highlighted">{{ l.name }}</h3>
+            <MontcsTag v-if="!own" />
             <span v-if="id === lookId()" class="rounded-[2px] bg-primary px-1.5 font-mono text-[10px] leading-4 font-medium tracking-[.1em] text-[#0d0d0c]">IN THIS VIDEO</span>
             <span v-if="id === looks.defaultId.value" class="rounded-[2px] border border-(--color-outline) px-1.5 font-mono text-[10px] leading-4 font-medium tracking-[.1em] text-muted">DEFAULT</span>
           </div>
@@ -67,7 +79,7 @@ const figure = computed(() => {
       <UButton variant="outline" class="h-10 px-4 text-highlighted ring-(--color-outline)" @click="duplicate(lookId())">New look</UButton>
       <span class="text-[13px] text-muted">A copy of the look this video uses, to change.</span>
     </div>
-    <p class="mt-3.5 text-[13px] text-dimmed">MontCS's own looks don't change: duplicate one to make it yours.</p>
+    <p class="mt-3.5 text-[13px] text-dimmed">Velocity and Cinematic are MontCS's own: they can't be renamed, changed or deleted. Duplicate one to make it yours.</p>
   </div>
 
   <div v-else>
@@ -76,8 +88,9 @@ const figure = computed(() => {
     <input
       id="look-name" :value="look.name" autocomplete="off" spellcheck="false" maxlength="40"
       class="mt-1 block h-10 w-full border-0 border-b border-primary bg-transparent px-0.5 font-serif text-[26px] text-highlighted outline-none"
-      @change="change({ ...look, name: ($event.target as HTMLInputElement).value.trim() || look.name })"
+      :aria-invalid="Boolean(nameSays)" aria-describedby="look-name-says" @change="rename"
     >
+    <p id="look-name-says" role="alert" class="text-[13px] text-error empty:hidden">{{ nameSays }}</p>
     <p class="mt-1.5 text-[13px] text-muted">Changes save as you make them.{{ editing === lookId() ? ' This video uses it, so it changes too.' : '' }}</p>
     <figure v-if="figure" class="m-0 mt-3.5">
       <ExampleVideo :name="figure.name" :label="`Example: ${figure.caption}.`" :look="DRAWN.includes(focus as any) ? look : undefined" :sound="focus === 'shots'" />

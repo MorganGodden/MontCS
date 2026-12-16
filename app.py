@@ -243,6 +243,8 @@ def choose(body):
     # a look of the person's own, as the look editor sets it; the server checks every value and makes it a preset
     look = body.get("look")
     if look is not None:
+        if isinstance(look, dict) and edit.reserved(look.get("name", "")):
+            raise ValueError("Velocity and Cinematic are MontCS's own looks. Give yours another name.")
         look = {k: v for k, v in look.items() if k != "name"} if isinstance(look, dict) else None
         if look is None or style or not set(look) <= edit.LOOK_KEYS:
             raise ValueError("Unknown look")

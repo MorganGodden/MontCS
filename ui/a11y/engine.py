@@ -48,10 +48,10 @@ BASE = {
     "shapes": {"pov": "First person", "whole": "Gun cam"}, "angles": {"rifle": "Behind the gun", "face": "Facing the player"},
     "styles": {"velocity": ["speed", "shutter", "zoom", "shake", "flash", "transitions", "color", "shots"], "cinematic": ["speed", "shutter", "transitions", "color", "vignette"]},
     # edit.py's LOOKS and TIMINGS
-    "looks": {"velocity": {"name": "MontCS (Velocity)", "speed": "snap", "zoom": 0.09, "shake": 9, "flash": 0.22, "cuts": ["slide", "zoom", "white", "blur", "rise"],
+    "looks": {"velocity": {"name": "Velocity", "speed": "snap", "zoom": 0.09, "shake": 9, "flash": 0.22, "cuts": ["slide", "zoom", "white", "blur", "rise"],
                            "drop": "white", "uses": 2, "guncam": "switch", "contrast": 1.08, "saturation": 1.25, "gamma": 1.06, "tone": 0, "blur": 0.7,
                            "sharpen": 0.5, "corners": 4 / 7, "shots": 0.55},
-              "cinematic": {"name": "MontCS (Cinematic)", "speed": "glide", "zoom": 0.035, "shake": 0, "flash": 0, "cuts": ["cut", "dissolve"], "drop": "cut",
+              "cinematic": {"name": "Cinematic", "speed": "glide", "zoom": 0.035, "shake": 0, "flash": 0, "cuts": ["cut", "dissolve"], "drop": "cut",
                             "uses": 1, "guncam": "replay", "contrast": 1.05, "saturation": 0.88, "gamma": 1.0, "tone": 1, "blur": 0.5, "sharpen": 0.3,
                             "corners": 2 / 3, "shots": 0.4}},
     "timings": {"snap": {"speed": 1.2, "min": 0.5, "max": 2.2, "kill": 0.5, "hold": 0.07, "ease": 0.16, "cruise": 1.0, "burst": 4.5, "at": 0.42, "lead": 2, "lead_speed": 1.4},

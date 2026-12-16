@@ -42,7 +42,7 @@ const song = computed(() => state.value?.songs.find((x: any) => x.id === draft.v
 const videoParts = computed<Part[]>(() => {
   const d = draft.value
   if (!d?.shots.length) return []
-  // the look comes after the clips, so any name reads: "A 1:04 cut of 12 clips in MontCS (Velocity), set to Night Drive."
+  // the look comes after the clips, so any name reads: "A 1:04 cut of 12 clips in Velocity, set to Night Drive."
   return [t('A '), w('length', clock(d.seconds), 'the length'), t(' cut of '), w('clips', plural(d.shots.length, 'clip'), 'the clips'),
     t(' in '), w('look', looks.get(lookId())?.name ?? '', 'the look'), t(', set to '), w('song', songTitle(song.value?.name ?? ''), 'the song'), t('.')]
 })
@@ -101,7 +101,7 @@ const panel = computed<Panel | null>(() => {
     }
     case 'look': return {
       legend: 'Look, for this video', name: 'look', value: lookId(),
-      items: looks.all.value.map(({ id, look }) => ({ value: id, label: look.name, desc: `${id === looks.defaultId.value ? 'Your default. ' : ''}${summary(look)}.` })),
+      items: looks.all.value.map(({ id, look, own }) => ({ value: id, label: look.name, montcs: !own, desc: `${id === looks.defaultId.value ? 'Your default. ' : ''}${summary(look)}.` })),
       pick: v => setLook(v === looks.defaultId.value ? null : v), footer: { label: 'Your looks', run: () => { openStep.value = 'looks' } },
     }
     case 'clips': return {

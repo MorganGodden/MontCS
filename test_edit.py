@@ -478,7 +478,7 @@ def test_looks():
     import app
     for name, look in edit.LOOKS.items():
         preset = edit.PRESETS[name]
-        assert set(look) - {"name"} == edit.LOOK_KEYS and look["name"] == f"MontCS ({name.title()})"
+        assert set(look) - {"name"} == edit.LOOK_KEYS and look["name"] == name.title() and edit.reserved(f" {name.upper()} ")
         assert (look["speed"], look["blur"], look["shots"], look["uses"]) == (preset["timing"], preset["shutter"], preset["shots"], preset["repeat"])
         assert (look["zoom"], look["shake"], look["flash"]) == (preset["zoom"], preset["shake"], preset["flash"])
         assert look["guncam"] == preset["guncam"][0] and edit.ORDINARY[look["drop"]][0] == preset["drop"][0]
@@ -487,7 +487,8 @@ def test_looks():
         assert ("colorbalance" in preset["color"]) == bool(look["tone"])
         assert np.isclose(eval(preset["vignette"].split("=")[1].replace("PI", "np.pi")), look["corners"] * np.pi / 4)
         assert preset["sharpen"] == f"unsharp=5:5:{look['sharpen']:g}"
-    for wrong in ({"look": "neon"}, {"look": {"speed": "snap", "filter": "drawtext"}}, {"look": {"speed": "snap"}, "style": "velocity"}):
+    for wrong in ({"look": "neon"}, {"look": {"speed": "snap", "filter": "drawtext"}}, {"look": {"speed": "snap"}, "style": "velocity"},
+                  {"look": {**edit.LOOKS["velocity"], "name": "velocity"}}):  # MontCS's names are its own
         try:
             app.choose(wrong)
             raise AssertionError(f"took {wrong!r}")

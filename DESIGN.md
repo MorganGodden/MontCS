@@ -80,7 +80,7 @@ Contents: [Principles](#principles) · [Layout](#layout) · [The sentence](#the-
 Settings come in three layers, each one step further in, in the same column. Nobody sees more than they asked for.
 
 1. **The sentence.** The video in one sentence, in the serif. Each underlined word is a setting.
-   - The video: "A **1:04** cut of **12 clips** in **MontCS (Velocity)**, set to **Night Drive**." Length, clips, look,
+   - The video: "A **1:04** cut of **12 clips** in **Velocity**, set to **Night Drive**." Length, clips, look,
      song. The look comes after the clips, so that any look's name reads in it, the person's own too ("…in Night
      ops…").
    - A clip, once clicked in the timeline, gets its own headline and sentence: "Four kills with the M4A1-S, on
@@ -100,7 +100,7 @@ Settings come in three layers, each one step further in, in the same column. Nob
 
 Rules:
 
-- A sentence has at most four words to change. They are values and nouns ("MontCS (Velocity)", "12 clips"), never
+- A sentence has at most four words to change. They are values and nouns ("Velocity", "12 clips"), never
   verbs.
 - The sentence must read as plain English with every possible choice in it. Write the word for the sentence: "It
   comes in with a white flash", not "It comes in White flash". A choice's label may leave out what its legend
@@ -117,17 +117,22 @@ Rules:
 ## Looks
 
 A look is a video's speed, effects, transitions, gun cam, colour and sound, together and named. There are MontCS's
-two, **MontCS (Velocity)** and **MontCS (Cinematic)**, and as many of the person's own as they make.
+two, **Velocity** and **Cinematic**, and as many of the person's own as they make.
 
+- **MontCS's own:** Velocity and Cinematic carry the MontCS tag wherever looks are listed (the Looks slideover, the
+  look word's choices, the setup window's Look step): mono 10, caps, accent text on a Strong rule edge, so it reads
+  apart from IN THIS VIDEO (accent fill) and DEFAULT (Outline edge). Their names are reserved: no look of one's own
+  may take one, in any case or spacing. The name field then says "Velocity and Cinematic are MontCS's own looks. Give
+  yours another name." in Error, with `aria-invalid`, and nothing is kept until it changes. They are never renamed,
+  changed or deleted, only duplicated; the engine refuses a look of one's own under their names too.
 - **Where:** the look word in the video's sentence picks one for this video. Its choices are every look, each with a
   one-line summary ("Snap speed · strong zoom · shake · white flashes · lively cuts · gun cam from the kill"); the
   default one says "Your default.", and the link further in is "Your looks". The next video goes back to the default,
   as with length.
 - **The Looks slideover** (masthead, "Looks") lists every look with a 16:9 swatch, its summary, and tags: IN THIS VIDEO
   (accent) and DEFAULT (Outline edge). Each has Use in this video, Make default and Duplicate; the person's own also
-  Edit and Delete (in Error). "New look" (the outline button) copies the look this video uses. MontCS's own looks are
-  never changed, only duplicated. Deleting asks first and says what stays ("Videos you made with it stay as they
-  are"); what used the look gets MontCS (Velocity).
+  Edit and Delete (in Error). "New look" (the outline button) copies the look this video uses. Deleting asks first and
+  says what stays ("Videos you made with it stay as they are"); what used the look gets Velocity.
 - **The look editor** (`LookEditor`) shows every setting in groups with a kicker legend and a rule: Time (speed), On
   the kill (zoom, shake, white flash), Cuts (between clips, into the drop, how often each transition from clips is
   used), Gun cam (on the drop), Picture (contrast, saturation, cool and warm, motion blur, sharpening, dark corners),
@@ -155,7 +160,7 @@ skips it; Settings › "Set them up again" opens it again. It sets the defaults 
   "Open MontCS").
 - **Steps:** Welcome, Look, Speed, Effects, Transitions, Gun cam, Finish. A look of one's own sets the speed, the
   effects and the gun cam itself, so with "Your own" only Look and Transitions are left. Finish says the choices as one
-  sentence ("They use MontCS (Velocity) at Snap speed, with all nine effects, all seven transitions made from your
+  sentence ("They use Velocity at Snap speed, with all nine effects, all seven transitions made from your
   clips, and the gun cam on the drop."), each word a way back to its step.
 - **Examples:** every option plays an example beside it: pointing at an option or focusing it plays its own, and a
   checkbox flips it between with and without. Examples are short 16:9 loops of a sample match, rendered by MontCS
@@ -213,6 +218,7 @@ on it at 10.27) by default. It is used only for:
 - progress;
 - "now" tags (REC, DROP);
 - radio and checkbox fills;
+- the MontCS tag's text, on MontCS's own looks;
 - "Video No." in the masthead.
 
 Words in a sentence are underlined in a dark gold (`--color-underline`, #8a7445); the open word is italic and its
@@ -422,7 +428,7 @@ WCAG 2.2 AA:
 - **Names.**
   - Every control has a visible label or an `aria-label`. An accessible name starts with, or contains, the
     control's visible text (2.5.3).
-  - A word's name is the word, then what it changes: "MontCS (Velocity): the look. Change it". It has `aria-expanded`, and,
+  - A word's name is the word, then what it changes: "Velocity: the look. Change it". It has `aria-expanded`, and,
     while its choices are open, `aria-controls` pointing at them.
   - Choices are native radios in a `fieldset` with a `legend`.
   - Menus have names.
@@ -454,18 +460,19 @@ engine's tests.
     `testdata/plans.json`, and its songs are generated tones.
   - A stub of the Tauri bridge answers `engine`, `settings` and the window label, so the prompt and sign-in windows
     are checked too. Motion is reduced, so nothing is caught mid-animation, except in the one state that checks the WebGL signature.
-- **States checked (47):**
+- **States checked (49):**
   - first run; no matches yet; recording; not enough clips; ready;
   - each word of the video's sentence with its choices open;
   - a clip's sentence, and each of its words open; a transition seam;
   - clips that are not recorded yet, and the sentence of one whose gun cam is not;
   - a clip that cannot be shown, and its sentence;
   - More settings; the View menu with safe zones on; the key;
-  - each slideover (Library, Looks, Exports, Settings); editing a look of one's own, a setting of it picked, and the
-    look word's choices with one;
+  - each slideover (Library, Looks, Exports, Settings); editing a look of one's own, a setting of it picked, a name
+    MontCS keeps, and the look word's choices with one;
   - ready, a seam and first run in the smallest window (720×560);
   - the sign-in window, alone and with an error; the prompt window;
-  - the setup window: each step, a look of one's own (with a setting picked, and its transitions), another speed;
+  - the setup window: each step, a look of one's own (with a setting picked, a name MontCS keeps, and its
+    transitions), another speed;
   - ready with motion, where the signature is the WebGL sticker.
 - **Rules:** tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and `best-practice`. A violation fails the
   job. "Needs review" results are listed at the end of the log for a person to check; they do not fail it. Most are

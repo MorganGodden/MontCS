@@ -62,10 +62,13 @@ function pickLook(id: string) {
 }
 function startFrom(id: string) { own.value = { ...JSON.parse(JSON.stringify(looks.builtIn.value[id])), name: own.value?.name || 'My look' }; focus.value = null }
 const LOOKS: [string, string, string][] = [
-  ['velocity', 'MontCS (Velocity)', 'Fast and punchy: bursts, zoom, shake, flashes.'],
-  ['cinematic', 'MontCS (Cinematic)', 'Calm: soft speed, plain cuts, softer colour.'],
+  ['velocity', 'Velocity', 'Fast and punchy: bursts, zoom, shake, flashes.'],
+  ['cinematic', 'Cinematic', 'Calm: soft speed, plain cuts, softer colour.'],
   ['own', 'Your own', 'Start from one of these and change anything.'],
 ]
+// a look of their own may not take one of MontCS's names
+const nameTaken = computed(() => Boolean(isOwn.value && own.value && looks.taken(own.value.name)))
+const nameMissing = computed(() => Boolean(isOwn.value && own.value && !own.value.name.trim()))
 
 // --- Speed
 const speedName = (id: string) => SPEEDS.find(s => s[0] === id)?.[1] ?? id
@@ -109,8 +112,9 @@ const figure = computed(() => {
     case 'look': {
       if (!isOwn.value || !l) return { name: `look-${pick.value}`, caption: `${l?.name ?? ''}, on the sample match.` }
       const c = CONTROLS.find(x => x.id === focus.value)
-      return c ? { name: exampleFor(c.id, l), caption: `${c.label}: ${says(c, l).toLowerCase()}, in ${l.name}.`, look: DRAWN.includes(c.id) ? l : undefined, sound: c.id === 'shots' }
-        : { name: 'effect-color-off', caption: `${l.name}, on the sample match.`, look: l }
+      const called = nameTaken.value || nameMissing.value ? 'your look' : l.name  // not under a name it cannot have
+      return c ? { name: exampleFor(c.id, l), caption: `${c.label}: ${says(c, l).toLowerCase()}, in ${called}.`, look: DRAWN.includes(c.id) ? l : undefined, sound: c.id === 'shots' }
+        : { name: 'effect-color-off', caption: `${cap(called)}, on the sample match.`, look: l }
     }
     case 'speed': return { name: `speed-${timing.value}`, caption: `${speedLabel.value}, on three kills with the AK-47.` }
     case 'effects': {
@@ -150,6 +154,7 @@ const sentence = computed(() => {
 
 /** Keeps the choices as the defaults (unless skipped) and hands over to the main window. */
 async function finish(keep: boolean) {
+  if (keep && (nameTaken.value || nameMissing.value)) return go('look')  // a name of its own first
   if (keep && look.value) {
     let id = pick.value
     if (isOwn.value) {
@@ -213,7 +218,7 @@ const box = 'size-[15px] shrink-0 accent-(--color-gold-400)'
             <legend class="sr-only">Look</legend>
             <label v-for="[id, label, desc] in LOOKS" :key="id" :class="radioRow" @mouseenter="showing = id">
               <input type="radio" name="look" :checked="pick === id" :class="[box, 'mt-0.75']" @change="pickLook(id)">
-              <span :class="pick === id ? 'font-medium text-highlighted' : ''">{{ label }}</span>
+              <span :class="pick === id ? 'font-medium text-highlighted' : ''">{{ label }} <MontcsTag v-if="id !== 'own'" class="ms-1" /></span>
               <span class="col-start-2 text-[13px] leading-snug text-muted">{{ desc }}</span>
             </label>
           </fieldset>
@@ -227,12 +232,14 @@ const box = 'size-[15px] shrink-0 accent-(--color-gold-400)'
             <label for="setup-look-name" class="text-[13px] text-muted">Name</label>
             <input
               id="setup-look-name" v-model.trim="own.name" maxlength="40" autocomplete="off" spellcheck="false"
+              :aria-invalid="nameTaken || nameMissing" aria-describedby="setup-look-name-says"
               class="h-9.5 border-0 border-b border-primary bg-transparent px-0.5 font-serif text-2xl text-highlighted outline-none"
             >
+            <p id="setup-look-name-says" role="alert" class="text-[13px] text-error empty:hidden">{{ nameTaken ? RESERVED_SAYS : nameMissing ? 'Give your look a name.' : '' }}</p>
           </div>
           <p class="mb-1.5 text-[13px] text-muted">
-            Start from <UButton class="h-6 p-0 text-[13px] text-muted underline underline-offset-4 hover:text-highlighted" @click="startFrom('velocity')">MontCS (Velocity)</UButton>
-            or <UButton class="h-6 p-0 text-[13px] text-muted underline underline-offset-4 hover:text-highlighted" @click="startFrom('cinematic')">MontCS (Cinematic)</UButton>.
+            Start from <UButton class="h-6 p-0 text-[13px] text-muted underline underline-offset-4 hover:text-highlighted" @click="startFrom('velocity')">Velocity</UButton>
+            or <UButton class="h-6 p-0 text-[13px] text-muted underline underline-offset-4 hover:text-highlighted" @click="startFrom('cinematic')">Cinematic</UButton>.
           </p>
           <LookEditor :look="own" :focus="focus" @change="own = $event" @focus="focus = $event" />
         </template>
@@ -344,8 +351,14 @@ const box = 'size-[15px] shrink-0 accent-(--color-gold-400)'
       <template v-else>
         <UButton class="text-muted hover:text-highlighted" @click="go(back!)">← Back</UButton>
         <UButton v-if="at !== 'done'" class="text-dimmed hover:text-highlighted" @click="go('done')">Skip to the end</UButton>
-        <GoldButton v-if="next" class="ms-auto" :disabled="at === 'look' && isOwn && !own?.name" @click="go(next)">Next: {{ NAMES[next] }}</GoldButton>
-        <GoldButton v-else class="ms-auto" @click="finish(true)">Open MontCS</GoldButton>
+        <GoldButton
+          v-if="next" class="ms-auto" :disabled="at === 'look' && (nameTaken || nameMissing)"
+          :title="at === 'look' && (nameTaken || nameMissing) ? 'Ready once your look has a name of its own' : undefined" @click="go(next)"
+        >Next: {{ NAMES[next] }}</GoldButton>
+        <GoldButton
+          v-else class="ms-auto" :disabled="nameTaken || nameMissing" :title="nameTaken || nameMissing ? 'Ready once your look has a name of its own' : undefined"
+          @click="finish(true)"
+        >Open MontCS</GoldButton>
       </template>
     </footer>
   </div>

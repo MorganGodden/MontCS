@@ -69,17 +69,23 @@ PRESETS = {
 # turns into a preset (look_preset there). zoom is a share of the picture, shake pixels, flash, tone, blur (the shutter),
 # sharpen, corners (of a quarter turn of vignette angle) and shots 0 to 1; cuts and drop are ORDINARY names, uses how
 # many times a video may use each transition from clips, guncam a SHAPES name. A copy of Velocity looks as Velocity does.
+# Their names are theirs alone: no look of one's own takes one (reserved()), and they cannot be deleted.
 LOOKS = {
-    "velocity": {"name": "MontCS (Velocity)", "speed": "snap", "zoom": 0.09, "shake": 9, "flash": 0.22,
+    "velocity": {"name": "Velocity", "speed": "snap", "zoom": 0.09, "shake": 9, "flash": 0.22,
                  "cuts": ["slide", "zoom", "white", "blur", "rise"], "drop": "white", "uses": 2, "guncam": "switch",
                  "contrast": 1.08, "saturation": 1.25, "gamma": 1.06, "tone": 0, "blur": 0.7, "sharpen": 0.5,
                  "corners": 4 / 7, "shots": 0.55},
-    "cinematic": {"name": "MontCS (Cinematic)", "speed": "glide", "zoom": 0.035, "shake": 0, "flash": 0,
+    "cinematic": {"name": "Cinematic", "speed": "glide", "zoom": 0.035, "shake": 0, "flash": 0,
                   "cuts": ["cut", "dissolve"], "drop": "cut", "uses": 1, "guncam": "replay",
                   "contrast": 1.05, "saturation": 0.88, "gamma": 1.0, "tone": 1, "blur": 0.5, "sharpen": 0.3,
                   "corners": 2 / 3, "shots": 0.4},
 }
 LOOK_KEYS = {k for k in LOOKS["velocity"] if k != "name"}
+
+
+def reserved(name):
+    """Whether a name is one of MontCS's own looks', in any case or spacing."""
+    return " ".join(str(name).split()).lower() in {look["name"].lower() for look in LOOKS.values()}
 # Effects that can be switched off. Each name is also the preset key it controls.
 EFFECTS = {"speed": "Speed changes", "shutter": "Motion blur", "zoom": "Zoom on kills", "shake": "Shake on kills",
            "flash": "White flashes", "transitions": "Transitions", "color": "Colour grade", "sharpen": "Sharpening",

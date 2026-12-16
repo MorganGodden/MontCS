@@ -10,6 +10,13 @@ export type Look = {
 export type LookKey = Exclude<keyof Look, 'name'>
 
 export const BUILT_IN = ['velocity', 'cinematic'] as const
+/** MontCS's own looks' names are theirs alone: no look of one's own may take one, in any case or spacing. */
+export const RESERVED_SAYS = 'Velocity and Cinematic are MontCS\'s own looks. Give yours another name.'
+const plainName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
+export function isReserved(name: string, builtIn: Record<string, Look> = {}) {
+  const theirs = Object.values(builtIn).map(l => plainName(l.name))
+  return (theirs.length ? theirs : ['velocity', 'cinematic']).includes(plainName(name))
+}
 export const SPEEDS: [string, string][] = [['snap', 'Snap'], ['glide', 'Glide'], ['impact', 'Impact'], ['rush', 'Rush'], ['none', 'No speed changes']]
 export const CUTS: [string, string][] = [['cut', 'Hard cut'], ['dissolve', 'Dissolve'], ['white', 'White flash'], ['slide', 'Slide'], ['rise', 'Slide up'], ['zoom', 'Zoom'], ['blur', 'Blur']]
 export const CAMERAS: [string, string][] = [['pov', 'Off: first person'], ['switch', 'From the last kill'], ['replay', 'Replay after'], ['whole', 'The whole clip']]
